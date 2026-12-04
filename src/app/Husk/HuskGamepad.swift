@@ -48,6 +48,8 @@ final class HuskGamepads: ObservableObject {
         let present = GCController.controllers().filter { $0.extendedGamepad != nil }
         for (id, slot) in slotOf where !present.contains(where: { ObjectIdentifier($0) == id }) {
             husk_gamepad_disconnect(Int32(slot))
+            husk_xr_controller_update(Int32(slot), DispatchTime.now().uptimeNanoseconds,
+                                      false, 0, 0, 0, 0, 0, 0, 0)
             controllerIn[slot] = nil
             slotOf[id] = nil
             HuskLog.log("pad", "controller \(slot) disconnected")
@@ -58,6 +60,8 @@ final class HuskGamepads: ObservableObject {
             controllerIn[slot] = controller
             let name = controller.vendorName ?? controller.productCategory
             husk_gamepad_connect(Int32(slot), name)
+            husk_xr_controller_update(Int32(slot), DispatchTime.now().uptimeNanoseconds,
+                                      true, 0, 0, 0, 0, 0, 0, 0)
             HuskLog.log("pad", "controller \(slot) connected: \(name) (\(controller.productCategory))")
         }
         names = (0..<Self.slots).compactMap { controllerIn[$0]?.vendorName ?? controllerIn[$0]?.productCategory }
@@ -83,10 +87,15 @@ final class HuskGamepads: ObservableObject {
             set(.thumbL, pad.leftThumbstickButton); set(.thumbR, pad.rightThumbstickButton)
             set(.start, pad.buttonMenu); set(.select, pad.buttonOptions); set(.mode, pad.buttonHome)
             set(.dpadUp, pad.dpad.up); set(.dpadDown, pad.dpad.down); set(.dpadLeft, pad.dpad.left); set(.dpadRight, pad.dpad.right)
-            husk_gamepad_update(Int32(slot), buttons,
-                                pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value,
-                                pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value,
-                                pad.leftTrigger.value, pad.rightTrigger.value)
+            let lx = pad.leftThumbstick.xAxis.value
+            let ly = pad.leftThumbstick.yAxis.value
+            let rx = pad.rightThumbstick.xAxis.value
+            let ry = pad.rightThumbstick.yAxis.value
+            let lt = pad.leftTrigger.value
+            let rt = pad.rightTrigger.value
+            husk_gamepad_update(Int32(slot), buttons, lx, ly, rx, ry, lt, rt)
+            husk_xr_controller_update(Int32(slot), DispatchTime.now().uptimeNanoseconds,
+                                      true, buttons, lx, ly, rx, ry, lt, rt)
         }
     }
 }
