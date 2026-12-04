@@ -11,11 +11,15 @@
 - Runtime lifecycle state for the host-side provider.
 - iOS ARKit world-tracking provider and Vision hand-landmark provider.
 - A diagnostic SwiftUI view that reports sensor state.
+- A four-slot controller snapshot fed by iOS GameController, including buttons,
+  sticks and triggers for later OpenXR action-set mapping.
 
 Vision supplies 21 two-dimensional landmarks. The provider maps those into the
 26-joint layout: palm and metacarpal joints are estimates, and depth uses a
 fixed 0.48 m projection. This is an interoperability-shaped data layout, not
-metric 3D hand tracking or a conformant OpenXR implementation.
+metric 3D hand tracking or a conformant OpenXR implementation. Controller
+snapshots currently contain buttons and analog axes only; they do not provide
+controller position/orientation or tracked controller velocities.
 
 ## Not implemented or verified
 
