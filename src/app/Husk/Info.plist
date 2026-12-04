@@ -93,6 +93,8 @@
 		<string>_remotepairing-pairable-host._tcp</string>
 		<string>_remotepairing._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Husk uses the camera for experimental ARKit head tracking and hand landmark detection in Husk VR.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Husk uses the local network to pair with this iPhone for JIT, without a computer.</string>
 	<key>NSSupportsLiveActivities</key>
