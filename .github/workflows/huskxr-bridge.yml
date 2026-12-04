@@ -1,0 +1,24 @@
+name: HuskXR bridge tests
+
+on:
+  push:
+    branches:
+      - main
+      - feat/native-openxr-vr-foundation
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  c-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile C bridge tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pthread \
+            src/vr-runtime/husk_xr_runtime.c \
+            tests/husk_xr_runtime_test.c \
+            -o /tmp/husk_xr_runtime_test
+      - name: Run C bridge tests
+        run: /tmp/husk_xr_runtime_test
