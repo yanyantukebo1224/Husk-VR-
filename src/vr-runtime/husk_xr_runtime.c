@@ -57,6 +57,34 @@ void husk_xr_tracking_publish_joint(int hand,int joint,float x,float y,float z,
  pthread_mutex_unlock(&lock);
 }
 
+void husk_xr_controller_update(int slot,uint64_t timestamp_ns,bool connected,
+                               uint32_t buttons,float lx,float ly,float rx,float ry,
+                               float left_trigger,float right_trigger)
+{
+ if(slot<0||slot>=HUSK_XR_CONTROLLER_COUNT)return;
+ pthread_mutex_lock(&lock);
+ HuskXRControllerState *pad=&snapshot.controllers[slot];
+ memset(pad,0,sizeof(*pad));
+ pad->timestamp_ns=timestamp_ns;
+ pad->connected=connected?1:0;
+ if(connected){
+  pad->buttons=buttons;
+  pad->left_stick[0]=lx;pad->left_stick[1]=ly;
+  pad->right_stick[0]=rx;pad->right_stick[1]=ry;
+  pad->triggers[0]=left_trigger;pad->triggers[1]=right_trigger;
+ }
+ pthread_mutex_unlock(&lock);
+}
+
+bool husk_xr_controller_copy(int slot,HuskXRControllerState *out)
+{
+ if(slot<0||slot>=HUSK_XR_CONTROLLER_COUNT||!out)return false;
+ pthread_mutex_lock(&lock);
+ memcpy(out,&snapshot.controllers[slot],sizeof(*out));
+ pthread_mutex_unlock(&lock);
+ return out->connected!=0;
+}
+
 bool husk_xr_tracking_copy(HuskXRTrackingSnapshot *out)
 {
  if(!out)return false;
