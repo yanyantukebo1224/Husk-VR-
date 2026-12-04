@@ -37,10 +37,12 @@ final class HuskVRTracking: NSObject, ObservableObject {
   let m=frame.camera.transform;let p=SIMD3<Float>(m.columns.3.x,m.columns.3.y,m.columns.3.z);let q=simd_quatf(m)
   let ts=UInt64(max(0,frame.timestamp)*1_000_000_000)
   husk_xr_tracking_publish_head(ts,p.x,p.y,p.z,q.imag.x,q.imag.y,q.imag.z,q.real)
-  DispatchQueue.main.async{self.head=frame.camera.trackingState.isNormal;self.status=self.head ? "6DoF world tracking active":"ARKit tracking limited"}
+  let normal: Bool
+  if case .normal = frame.camera.trackingState { normal = true } else { normal = false }
+  DispatchQueue.main.async{self.head=normal;self.status=normal ? "6DoF world tracking active":"ARKit tracking limited"}
   queue.async{[weak self] in
    guard let self else{return}
-   do{let h=VNImageRequestHandler(cvPixelBuffer:frame.capturedImage,orientation:.right,options:[:]);try h.perform([self.request]);self.publishHands(self.request.results ?? [],frame:frame)}
+   do{let h=VNImageRequestHandler(cvPixelBuffer:frame.capturedImage,orientation:.up,options:[:]);try h.perform([self.request]);self.publishHands(self.request.results ?? [],frame:frame)}
    catch{husk_xr_tracking_set_hand_active(0,false);husk_xr_tracking_set_hand_active(1,false)}
   }
  }
@@ -67,18 +69,19 @@ final class HuskVRTracking: NSObject, ObservableObject {
 }
 extension HuskVRTracking:ARSessionDelegate{
  nonisolated func session(_ session:ARSession,didUpdate frame:ARFrame){Task{@MainActor [weak self] in self?.consume(frame)}}
- nonisolated func session(_ session:ARSession,cameraDidChangeTrackingState camera:ARCamera){Task{@MainActor [weak self] in self?.status=camera.trackingState.isNormal ? "6DoF world tracking active":"ARKit tracking limited"}}
+ nonisolated func session(_ session:ARSession,cameraDidChangeTrackingState camera:ARCamera){Task{@MainActor [weak self] in if case .normal = camera.trackingState { self?.status="6DoF world tracking active" }
+            else { self?.status="ARKit tracking limited" }}}
 }
 struct HuskVRHubView:View{
  @StateObject private var tracking=HuskVRTracking.shared
  var body:some View{
   Form{
    Section("HuskXR host sensors"){
-    LabeledContent("Runtime",value:String(cString:husk_xr_runtime_version()))
-    LabeledContent("Status",value:tracking.status)
-    LabeledContent("Head 6DoF",value:tracking.head ? "Active":"Waiting")
-    LabeledContent("Left hand",value:tracking.left ? "Detected":"Not detected")
-    LabeledContent("Right hand",value:tracking.right ? "Detected":"Not detected")
+    HStack{Text("Runtime");Spacer();Text(String(cString:husk_xr_runtime_version())).foregroundStyle(.secondary)}
+    HStack{Text("Status");Spacer();Text(tracking.status).foregroundStyle(.secondary)}
+    HStack{Text("Head 6DoF");Spacer();Text(tracking.head ? "Active":"Waiting").foregroundStyle(.secondary)}
+    HStack{Text("Left hand");Spacer();Text(tracking.left ? "Detected":"Not detected").foregroundStyle(.secondary)}
+    HStack{Text("Right hand");Spacer();Text(tracking.right ? "Detected":"Not detected").foregroundStyle(.secondary)}
     Button(tracking.running ? "Stop tracking":"Start tracking"){tracking.running ? tracking.stop():tracking.start()}
    }
    Section("Accuracy"){
@@ -89,6 +92,6 @@ struct HuskVRHubView:View{
     Text("Not integrated yet. OpenXR ABI, stereo compositor, Android VR bridge and QuestCraft launch flow remain separate milestones.")
      .font(.footnote).foregroundStyle(.secondary)
    }
-  }.navigationTitle("Husk VR")
+  }.navigationTitle("Husk VR").onDisappear { tracking.stop() }
  }
 }
