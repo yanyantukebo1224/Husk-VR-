@@ -44,6 +44,17 @@ typedef struct HuskXRJoint {
  uint8_t reserved[3];
 } HuskXRJoint;
 
+#define HUSK_XR_CONTROLLER_COUNT 4
+typedef struct HuskXRControllerState {
+ uint64_t timestamp_ns;
+ uint32_t buttons;
+ float left_stick[2];
+ float right_stick[2];
+ float triggers[2];
+ uint8_t connected;
+ uint8_t reserved[3];
+} HuskXRControllerState;
+
 typedef struct HuskXRTrackingSnapshot {
  uint64_t timestamp_ns;
  float head_position[3];
@@ -52,6 +63,7 @@ typedef struct HuskXRTrackingSnapshot {
  uint8_t hand_active[2];
  uint8_t reserved[5];
  HuskXRJoint hands[2][HUSK_XR_HAND_JOINT_COUNT];
+ HuskXRControllerState controllers[HUSK_XR_CONTROLLER_COUNT];
 } HuskXRTrackingSnapshot;
 
 void husk_xr_tracking_reset(void);
@@ -61,6 +73,9 @@ void husk_xr_tracking_begin_hand_frame(void);
 void husk_xr_tracking_set_hand_active(int,bool);
 void husk_xr_tracking_publish_joint(int,int,float,float,float,float,bool);
 bool husk_xr_tracking_copy(HuskXRTrackingSnapshot *);
+/* GameController fallback: button/axis state only, not a spatial controller pose. */
+void husk_xr_controller_update(int,uint64_t,bool,uint32_t,float,float,float,float,float,float);
+bool husk_xr_controller_copy(int,HuskXRControllerState *);
 
 typedef enum HuskXRRuntimeState {
  HUSK_XR_STATE_OFF=0,
