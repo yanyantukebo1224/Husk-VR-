@@ -157,6 +157,11 @@ int main(void)
 {
     husk_xr_openxr_install();
     assert(hook_count >= 30);
+    PFN_xrVoidFunction init_fn = hook("xrInitializeLoaderKHR");
+    assert(init_fn != NULL);
+    XrLoaderInitInfoAndroidKHR loader_init = {0};
+    loader_init.type = XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR;
+    assert(((XrResult (XRAPI_CALL *)(const XrLoaderInitInfoAndroidKHR *))init_fn)(&loader_init) == XR_SUCCESS);
 
     PFN_xrGetInstanceProcAddr gipa = (PFN_xrGetInstanceProcAddr)hook("xrGetInstanceProcAddr");
     assert(gipa != NULL);
@@ -183,25 +188,36 @@ int main(void)
                 (PFN_xrVoidFunction *)&enum_ext) == XR_SUCCESS);
     uint32_t extension_count = 0;
     assert(enum_ext(NULL, 0, &extension_count, NULL) == XR_SUCCESS);
-    assert(extension_count == 3);
-    XrExtensionProperties ext[3] = {0};
-    for (size_t i = 0; i < 3; ++i) ext[i].type = XR_TYPE_EXTENSION_PROPERTIES;
-    assert(enum_ext(NULL, 3, &extension_count, ext) == XR_SUCCESS);
+    assert(extension_count == 5);
+    XrExtensionProperties ext[5] = {0};
+    for (size_t i = 0; i < 5; ++i) ext[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+    assert(enum_ext(NULL, 5, &extension_count, ext) == XR_SUCCESS);
     assert(strcmp(ext[0].extensionName, "XR_KHR_opengl_es_enable") == 0);
     assert(strcmp(ext[1].extensionName, XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0);
     assert(strcmp(ext[2].extensionName, XR_EXT_HAND_INTERACTION_EXTENSION_NAME) == 0);
+    assert(strcmp(ext[3].extensionName, XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME) == 0);
+    assert(strcmp(ext[4].extensionName, XR_KHR_LOADER_INIT_ANDROID_EXTENSION_NAME) == 0);
 
     PFN_xrCreateInstance create_instance = (PFN_xrCreateInstance)hook("xrCreateInstance");
     PFN_xrDestroyInstance destroy_instance = (PFN_xrDestroyInstance)hook("xrDestroyInstance");
     assert(create_instance && destroy_instance);
 
-    const char *enabled_extensions[] = { "XR_KHR_opengl_es_enable", XR_EXT_HAND_TRACKING_EXTENSION_NAME, XR_EXT_HAND_INTERACTION_EXTENSION_NAME };
+    const char *enabled_extensions[] = {
+        "XR_KHR_opengl_es_enable",
+        XR_EXT_HAND_TRACKING_EXTENSION_NAME,
+        XR_EXT_HAND_INTERACTION_EXTENSION_NAME,
+        XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
+        XR_KHR_LOADER_INIT_ANDROID_EXTENSION_NAME
+    };
+    XrInstanceCreateInfoAndroidKHR android_create_info = {0};
+    android_create_info.type = XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR;
     XrInstanceCreateInfo ci = {0};
     ci.type = XR_TYPE_INSTANCE_CREATE_INFO;
+    ci.next = &android_create_info;
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
     strcpy(ci.applicationInfo.applicationName, "HuskXR test");
     strcpy(ci.applicationInfo.engineName, "test");
-    ci.enabledExtensionCount = 3;
+    ci.enabledExtensionCount = 5;
     ci.enabledExtensionNames = enabled_extensions;
 
     XrInstance instance = XR_NULL_HANDLE;
