@@ -226,6 +226,9 @@ int main(void)
     ci.enabledExtensionNames = enabled_extensions;
 
     XrInstance instance = XR_NULL_HANDLE;
+    XrInstanceCreateInfo missing_android_info = ci;
+    missing_android_info.next = NULL;
+    assert(create_instance(&missing_android_info, &instance) == XR_ERROR_VALIDATION_FAILURE);
     assert(create_instance(&ci, &instance) == XR_SUCCESS);
 
     /* Create a minimal action map before session start. */
