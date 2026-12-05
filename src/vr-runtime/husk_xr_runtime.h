@@ -89,10 +89,6 @@ void husk_xr_runtime_stop(void);
 HuskXRRuntimeState husk_xr_runtime_state(void);
 const char *husk_xr_runtime_version(void);
 
-#ifdef __cplusplus
-}
-#endif
-#endif
 
 /* Host frame coordinator. This is an internal bridge, not the OpenXR ABI. */
 typedef struct HuskXRFrameEye {
@@ -115,3 +111,9 @@ bool husk_xr_frame_begin(uint64_t predicted_display_time_ns,
                          HuskXRFrameState *out_frame);
 bool husk_xr_frame_end(uint64_t frame_index, bool submitted);
 void husk_xr_frame_get_stats(uint64_t *begun, uint64_t *submitted, uint64_t *dropped);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* HUSK_XR_RUNTIME_H */
