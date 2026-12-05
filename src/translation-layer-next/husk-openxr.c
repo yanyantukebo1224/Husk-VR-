@@ -9,6 +9,12 @@
  */
 #define XR_NO_PROTOTYPES 1
 #include "openxr/openxr.h"
+/* QuestCraft's Android loader calls these platform entry points before the
+ * first OpenXR instance. The structures use opaque pointers, so the ABI can
+ * be validated on iOS without importing Android headers. */
+#define XR_USE_PLATFORM_ANDROID 1
+#include "openxr/openxr_platform.h"
+#undef XR_USE_PLATFORM_ANDROID
 #include "openxr/openxr_loader_negotiation.h"
 #include "husk-openxr-gles.h"
 
@@ -58,7 +64,9 @@ static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
     static const char *const extensions[] = {
         "XR_KHR_opengl_es_enable",
         XR_EXT_HAND_TRACKING_EXTENSION_NAME,
-        XR_EXT_HAND_INTERACTION_EXTENSION_NAME
+        XR_EXT_HAND_INTERACTION_EXTENSION_NAME,
+        XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
+        XR_KHR_LOADER_INIT_ANDROID_EXTENSION_NAME
     };
     if (!count) return XR_ERROR_VALIDATION_FAILURE;
     if (layerName && layerName[0]) return XR_ERROR_API_LAYER_NOT_PRESENT;
@@ -70,8 +78,14 @@ static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
         if (properties[i].type != XR_TYPE_EXTENSION_PROPERTIES)
             return XR_ERROR_VALIDATION_FAILURE;
         snprintf(properties[i].extensionName, sizeof(properties[i].extensionName), "%s", extensions[i]);
-        properties[i].extensionVersion = (i == 0) ? 10u :
-            (i == 1 ? XR_EXT_hand_tracking_SPEC_VERSION : XR_EXT_hand_interaction_SPEC_VERSION);
+        static const uint32_t versions[] = {
+            10u,
+            XR_EXT_hand_tracking_SPEC_VERSION,
+            XR_EXT_hand_interaction_SPEC_VERSION,
+            XR_KHR_android_create_instance_SPEC_VERSION,
+            XR_KHR_loader_init_android_SPEC_VERSION
+        };
+        properties[i].extensionVersion = versions[i];
     }
     return XR_SUCCESS;
 }
@@ -103,6 +117,7 @@ static XrResult XRAPI_CALL oxrCreateInstance(
     bool gles_enabled = false;
     bool hand_tracking_enabled = false;
     bool hand_interaction_enabled = false;
+    bool android_create_instance_enabled = false;
     for (uint32_t i = 0; i < createInfo->enabledExtensionCount; ++i) {
         const char *name = createInfo->enabledExtensionNames[i];
         if (!name) return XR_ERROR_VALIDATION_FAILURE;
@@ -115,10 +130,26 @@ static XrResult XRAPI_CALL oxrCreateInstance(
         } else if (strcmp(name, XR_EXT_HAND_INTERACTION_EXTENSION_NAME) == 0) {
             if (hand_interaction_enabled) return XR_ERROR_NAME_INVALID;
             hand_interaction_enabled = true;
+        } else if (strcmp(name, XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME) == 0) {
+            if (android_create_instance_enabled) return XR_ERROR_NAME_INVALID;
+            android_create_instance_enabled = true;
+        } else if (strcmp(name, XR_KHR_LOADER_INIT_ANDROID_EXTENSION_NAME) == 0) {
+            /* Loader init is intercepted below; it is a no-op on the iOS host. */
         } else {
             return XR_ERROR_EXTENSION_NOT_PRESENT;
         }
     }
+
+    bool android_create_info_seen = false;
+    for (const XrBaseInStructure *node = (const XrBaseInStructure *)createInfo->next;
+         node; node = node->next) {
+        if (node->type == XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR) {
+            if (android_create_info_seen) return XR_ERROR_VALIDATION_FAILURE;
+            android_create_info_seen = true;
+        }
+    }
+    if (android_create_instance_enabled && !android_create_info_seen)
+        return XR_ERROR_VALIDATION_FAILURE;
 
     pthread_mutex_lock(&g_lock);
     if (g_instance) {
@@ -306,6 +337,20 @@ static XrResult XRAPI_CALL oxrCreateSession(
     return husk_xr_gles_create_session(instance, createInfo, session);
 }
 
+/* XR_KHR_loader_init_android is normally handled by Android's OpenXR
+ * loader before runtime dispatch. Husk runs the guest in-process on iOS, so
+ * there is no Android Activity/JavaVM to initialize. Accept the ABI structure
+ * and keep all runtime work on Husk's native host instead of letting the
+ * bundled Android loader fail before xrCreateInstance. */
+static XrResult XRAPI_CALL oxrInitializeLoaderKHR(
+    const XrLoaderInitInfoAndroidKHR *loaderInitInfo)
+{
+    if (!loaderInitInfo ||
+        loaderInitInfo->type != XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR)
+        return XR_ERROR_VALIDATION_FAILURE;
+    return XR_SUCCESS;
+}
+
 static XrResult XRAPI_CALL oxrGetInstanceProcAddr(
     XrInstance instance, const char *name, PFN_xrVoidFunction *function);
 
@@ -313,6 +358,7 @@ static PFN_xrVoidFunction find_proc(const char *name)
 {
 #define HUSK_XR_PROC(n, f) if (strcmp(name, n) == 0) return (PFN_xrVoidFunction)(f)
     HUSK_XR_PROC("xrGetInstanceProcAddr", oxrGetInstanceProcAddr);
+    HUSK_XR_PROC("xrInitializeLoaderKHR", oxrInitializeLoaderKHR);
     HUSK_XR_PROC("xrEnumerateInstanceExtensionProperties", oxrEnumerateInstanceExtensionProperties);
     HUSK_XR_PROC("xrEnumerateApiLayerProperties", oxrEnumerateApiLayerProperties);
     HUSK_XR_PROC("xrCreateInstance", oxrCreateInstance);
@@ -349,6 +395,7 @@ static XrResult XRAPI_CALL oxrGetInstanceProcAddr(
     if (strcmp(name, "xrGetInstanceProcAddr") != 0 &&
         strcmp(name, "xrEnumerateInstanceExtensionProperties") != 0 &&
         strcmp(name, "xrEnumerateApiLayerProperties") != 0 &&
+        strcmp(name, "xrInitializeLoaderKHR") != 0 &&
         strcmp(name, "xrCreateInstance") != 0 && !valid_instance(instance))
         return XR_ERROR_HANDLE_INVALID;
 
@@ -362,6 +409,7 @@ static void install_interposes(void)
 {
     static const struct { const char *name; PFN_xrVoidFunction fn; } entries[] = {
         { "xrGetInstanceProcAddr", (PFN_xrVoidFunction)oxrGetInstanceProcAddr },
+        { "xrInitializeLoaderKHR", (PFN_xrVoidFunction)oxrInitializeLoaderKHR },
         { "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction)oxrEnumerateInstanceExtensionProperties },
         { "xrEnumerateApiLayerProperties", (PFN_xrVoidFunction)oxrEnumerateApiLayerProperties },
         { "xrCreateInstance", (PFN_xrVoidFunction)oxrCreateInstance },
