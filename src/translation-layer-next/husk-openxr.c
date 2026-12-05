@@ -55,7 +55,11 @@ static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
     const char *layerName, uint32_t capacity, uint32_t *count,
     XrExtensionProperties *properties)
 {
-    static const char *const extensions[] = { "XR_KHR_opengl_es_enable", XR_EXT_HAND_TRACKING_EXTENSION_NAME };
+    static const char *const extensions[] = {
+        "XR_KHR_opengl_es_enable",
+        XR_EXT_HAND_TRACKING_EXTENSION_NAME,
+        XR_EXT_HAND_INTERACTION_EXTENSION_NAME
+    };
     if (!count) return XR_ERROR_VALIDATION_FAILURE;
     if (layerName && layerName[0]) return XR_ERROR_API_LAYER_NOT_PRESENT;
     *count = (uint32_t)(sizeof(extensions) / sizeof(extensions[0]));
@@ -66,7 +70,8 @@ static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
         if (properties[i].type != XR_TYPE_EXTENSION_PROPERTIES)
             return XR_ERROR_VALIDATION_FAILURE;
         snprintf(properties[i].extensionName, sizeof(properties[i].extensionName), "%s", extensions[i]);
-        properties[i].extensionVersion = (i == 0) ? 10u : XR_EXT_hand_tracking_SPEC_VERSION;
+        properties[i].extensionVersion = (i == 0) ? 10u :
+            (i == 1 ? XR_EXT_hand_tracking_SPEC_VERSION : XR_EXT_hand_interaction_SPEC_VERSION);
     }
     return XR_SUCCESS;
 }
@@ -97,6 +102,7 @@ static XrResult XRAPI_CALL oxrCreateInstance(
         return XR_ERROR_VALIDATION_FAILURE;
     bool gles_enabled = false;
     bool hand_tracking_enabled = false;
+    bool hand_interaction_enabled = false;
     for (uint32_t i = 0; i < createInfo->enabledExtensionCount; ++i) {
         const char *name = createInfo->enabledExtensionNames[i];
         if (!name) return XR_ERROR_VALIDATION_FAILURE;
@@ -106,6 +112,9 @@ static XrResult XRAPI_CALL oxrCreateInstance(
         } else if (strcmp(name, XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0) {
             if (hand_tracking_enabled) return XR_ERROR_NAME_INVALID;
             hand_tracking_enabled = true;
+        } else if (strcmp(name, XR_EXT_HAND_INTERACTION_EXTENSION_NAME) == 0) {
+            if (hand_interaction_enabled) return XR_ERROR_NAME_INVALID;
+            hand_interaction_enabled = true;
         } else {
             return XR_ERROR_EXTENSION_NOT_PRESENT;
         }
@@ -127,6 +136,7 @@ static XrResult XRAPI_CALL oxrCreateInstance(
     pthread_mutex_unlock(&g_lock);
     husk_xr_gles_set_instance_enabled((XrInstance)h, gles_enabled);
     husk_xr_gles_set_hand_tracking_enabled((XrInstance)h, hand_tracking_enabled);
+    husk_xr_gles_set_hand_interaction_enabled((XrInstance)h, hand_interaction_enabled);
     return XR_SUCCESS;
 }
 
@@ -144,6 +154,7 @@ static XrResult XRAPI_CALL oxrDestroyInstance(XrInstance instance)
     }
     husk_xr_gles_set_instance_enabled(instance, false);
     husk_xr_gles_set_hand_tracking_enabled(instance, false);
+    husk_xr_gles_set_hand_interaction_enabled(instance, false);
     g_instance->magic = 0;
     free(g_instance);
     g_instance = NULL;
