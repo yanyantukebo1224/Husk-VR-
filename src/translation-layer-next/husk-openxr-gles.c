@@ -346,7 +346,7 @@ static XrResult XRAPI_CALL glesStringToPath(XrInstance instance, const char *tex
 static XrResult XRAPI_CALL glesPathToString(XrInstance instance, XrPath path,
     uint32_t capacity, uint32_t *count, char *buffer)
 {
-    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!(instance && husk_xr_gles_instance_enabled(instance))) return XR_ERROR_HANDLE_INVALID;
     const char *text = path_text(path);
     if (!text) return XR_ERROR_PATH_INVALID;
     uint32_t required = (uint32_t)strlen(text) + 1;
@@ -361,7 +361,7 @@ static XrResult XRAPI_CALL glesPathToString(XrInstance instance, XrPath path,
 static XrResult XRAPI_CALL glesCreateActionSet(XrInstance instance,
     const XrActionSetCreateInfo *info, XrActionSet *out)
 {
-    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!(instance && husk_xr_gles_instance_enabled(instance))) return XR_ERROR_HANDLE_INVALID;
     if (!info || info->type != XR_TYPE_ACTION_SET_CREATE_INFO || !out ||
         !info->actionSetName[0]) return XR_ERROR_VALIDATION_FAILURE;
     if (g_action_set_count >= HUSK_XR_GLES_MAX_ACTION_SETS) return XR_ERROR_LIMIT_REACHED;
@@ -434,7 +434,7 @@ static XrResult XRAPI_CALL glesDestroyAction(XrAction handle)
 static XrResult XRAPI_CALL glesSuggestInteractionProfileBindings(XrInstance instance,
     const XrInteractionProfileSuggestedBinding *info)
 {
-    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!(instance && husk_xr_gles_instance_enabled(instance))) return XR_ERROR_HANDLE_INVALID;
     if (!info || info->type != XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING ||
         !info->interactionProfile || (info->countSuggestedBindings && !info->suggestedBindings))
         return XR_ERROR_VALIDATION_FAILURE;
