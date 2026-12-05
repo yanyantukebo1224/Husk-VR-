@@ -6,6 +6,7 @@
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static HuskXRTrackingSnapshot snapshot;
 static HuskXRRuntimeState state=HUSK_XR_STATE_OFF;
+static HuskXRDragState drag_states[2];
 
 void husk_xr_tracking_reset(void)
 {
@@ -36,6 +37,10 @@ void husk_xr_tracking_begin_hand_frame(void)
  memset(snapshot.hand_active,0,sizeof(snapshot.hand_active));
  memset(snapshot.hands,0,sizeof(snapshot.hands));
  memset(snapshot.gestures,0,sizeof(snapshot.gestures));
+ for(int hand=0;hand<2;hand++){
+  if(drag_states[hand].active)drag_states[hand].cancelled=1;
+  drag_states[hand].active=0;
+ }
  pthread_mutex_unlock(&lock);
 }
 
@@ -128,6 +133,41 @@ void husk_xr_controller_pose_update(int slot,uint64_t timestamp_ns,
   memset(pad->orientation_xyzw,0,sizeof(pad->orientation_xyzw));
  }
  pthread_mutex_unlock(&lock);
+}
+
+void husk_xr_drag_update(int hand,bool pinch,float x,float y,float z,bool tracking_valid)
+{
+ if(hand<0||hand>1)return;
+ pthread_mutex_lock(&lock);
+ HuskXRDragState *drag=&drag_states[hand];
+ drag->began=0;drag->ended=0;drag->cancelled=0;
+ if(!tracking_valid){
+  if(drag->active){drag->active=0;drag->cancelled=1;}
+  pthread_mutex_unlock(&lock);return;
+ }
+ if(pinch&&!drag->active){
+  drag->active=1;drag->began=1;
+  drag->anchor[0]=x;drag->anchor[1]=y;drag->anchor[2]=z;
+  drag->position[0]=x;drag->position[1]=y;drag->position[2]=z;
+  memset(drag->delta,0,sizeof(drag->delta));
+ }else if(pinch&&drag->active){
+  drag->position[0]=x;drag->position[1]=y;drag->position[2]=z;
+  for(int i=0;i<3;i++)drag->delta[i]=drag->position[i]-drag->anchor[i];
+ }else if(!pinch&&drag->active){
+  drag->active=0;drag->ended=1;
+  drag->position[0]=x;drag->position[1]=y;drag->position[2]=z;
+  for(int i=0;i<3;i++)drag->delta[i]=drag->position[i]-drag->anchor[i];
+ }
+ pthread_mutex_unlock(&lock);
+}
+
+bool husk_xr_drag_copy(int hand,HuskXRDragState *out)
+{
+ if(hand<0||hand>1||!out)return false;
+ pthread_mutex_lock(&lock);
+ memcpy(out,&drag_states[hand],sizeof(*out));
+ pthread_mutex_unlock(&lock);
+ return true;
 }
 
 bool husk_xr_controller_copy(int slot,HuskXRControllerState *out)
