@@ -33,37 +33,48 @@ table.
 
 ## Why QuestCraft is not yet marked runnable
 
-The GLES backend is a meaningful graphics path, but it is not yet a complete
-QuestCraft runtime:
+The runtime now exposes a larger input foundation, but this is not yet a
+verified QuestCraft or HandPhysicsLab implementation:
 
-1. The compositor currently targets the current EGL framebuffer. It has not
-   yet been connected to a dedicated full-screen VR presentation surface or
-   the app's native Metal stereo presentation view.
-2. OpenXR action sets, interaction profiles, controller poses, haptic output,
-   and the OpenXR hand-tracking extension are not implemented yet.
-3. Only the basic VIEW and LOCAL reference spaces are supported. STAGE and
-   additional reference-space extensions are not advertised.
-4. The Vulkan extensions are not advertised. QuestCraft's established
-   Light Thin Wrapper renderer is the first compatibility target; Vulkan is a
-   separate experimental renderer path and needs its own verified MoltenVK
-   binding and compositor.
-5. The standalone loader negotiation export is not yet connected to an
-   Android OpenXR loader manifest. The current guest path relies on direct
-   ELF import interposition.
+1. The compositor still targets the guest's current EGL framebuffer. It has
+   not been connected to a dedicated full-screen stereo presentation surface
+   or the native Metal stereo view.
+2. `XR_EXT_hand_tracking` is now enumerated and implemented for the default
+   26-joint set. Vision landmarks provide estimated world-space joint
+   positions. Joint orientation validity is intentionally left clear because
+   Vision's 2D landmarks do not provide measured 3D joint rotations.
+3. Core OpenXR action-set/action creation, path conversion, binding suggestion,
+   session attachment/sync, boolean/float/vector2f/pose state queries, and
+   hand-palm action spaces are implemented. GameController button/stick/
+   trigger state maps into actions; pinch can drive select-style actions.
+4. Joy-Con controller spatial pose and haptic output are not implemented.
+   A GameController device currently provides button/axis input only; it must
+   not be mistaken for a tracked 6DoF controller.
+5. Pinch is estimated from Vision thumb-tip/index-tip distance with hysteresis.
+   Hand depth is estimated from apparent palm width and is not sensor-measured
+   or individually calibrated.
+6. Only VIEW and LOCAL reference spaces are supported. STAGE and additional
+   reference-space extensions are not advertised.
+7. Vulkan extensions are not advertised. QuestCraft's established Light Thin
+   Wrapper renderer is the first compatibility target; Vulkan remains a
+   separate experimental path requiring a verified MoltenVK binding.
+8. The standalone loader negotiation export is not yet connected to an
+   Android OpenXR loader manifest. The guest path still relies on direct ELF
+   import interposition.
 
 ## Next implementation milestones
 
 1. Connect the GLES compositor to Husk's actual full-screen VR presentation
    surface and validate it with a real game EGL context.
-2. Implement OpenXR action sets, bindings, controller state, and haptics using
-   Husk's GameController provider.
-3. Add the OpenXR hand-tracking extension using the existing Vision landmark
-   provider, while clearly distinguishing estimated depth from metric tracking.
-4. Port the Vulkan binding and swapchain path for QuestCraft's optional
-   experimental Vulkan renderer, using the game's MoltenVK device and
-   Metal-backed presentation.
-5. Build with Xcode and test on the target iPhone, then test QuestCraft's
-   launcher, menu, and in-game rendering separately.
+2. Add valid hand-joint orientation estimation or a calibrated 3D hand pose
+   provider, without marking unmeasured rotations as valid.
+3. Add controller pose tracking with a shared world coordinate frame, plus
+   haptic output where the connected controller exposes it.
+4. Verify exact QuestCraft / MCXR and HandPhysicsLab extension, action, and
+   interaction-profile requests; implement only supported contracts.
+5. Port the optional Vulkan path after the GLES path is verified.
+6. Build with Xcode and test on the target iPhone, then test QuestCraft and
+   HandPhysicsLab launch, menu interaction, and in-game interaction separately.
 
 ## Validation boundary
 
