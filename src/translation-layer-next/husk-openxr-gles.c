@@ -474,6 +474,60 @@ static XrResult XRAPI_CALL glesAttachSessionActionSets(XrSession session,
     g_session->action_sets_attached = true;
     return XR_SUCCESS;
 }
+
+static XrResult XRAPI_CALL glesGetCurrentInteractionProfile(XrSession session,
+    XrPath topLevelUserPath, XrInteractionProfileState *state)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!state || state->type != XR_TYPE_INTERACTION_PROFILE_STATE)
+        return XR_ERROR_VALIDATION_FAILURE;
+    const char *user = path_text(topLevelUserPath);
+    if (!user || (strcmp(user, "/user/hand/left") != 0 &&
+                  strcmp(user, "/user/hand/right") != 0))
+        return XR_ERROR_PATH_UNSUPPORTED;
+    HuskXRTrackingSnapshot snapshot = action_snapshot();
+    int hand = strstr(user, "/right") ? 1 : 0;
+    uint32_t slot = action_controller_slot(hand, &snapshot);
+    bool available = snapshot.hand_active[hand] || snapshot.controllers[slot].connected;
+    if (!available) { state->interactionProfile = XR_NULL_PATH; return XR_SUCCESS; }
+    return glesStringToPath(g_session->instance,
+        "/interaction_profiles/khr/simple_controller", &state->interactionProfile);
+}
+static XrResult XRAPI_CALL glesEnumerateBoundSourcesForAction(XrSession session,
+    const XrBoundSourcesForActionEnumerateInfo *info, uint32_t capacity,
+    uint32_t *count, XrPath *sources)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO || !count)
+        return XR_ERROR_VALIDATION_FAILURE;
+    HuskXrGlesAction *action = NULL;
+    if (!valid_action(info->action, &action)) return XR_ERROR_HANDLE_INVALID;
+    if (!action->set->attached) return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+    *count = action->binding_count;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < action->binding_count) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (action->binding_count && !sources) return XR_ERROR_VALIDATION_FAILURE;
+    for (uint32_t i = 0; i < action->binding_count; ++i) sources[i] = action->bindings[i];
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesGetInputSourceLocalizedName(XrSession session,
+    const XrInputSourceLocalizedNameGetInfo *info, uint32_t capacity,
+    uint32_t *count, char *buffer)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_INPUT_SOURCE_LOCALIZED_NAME_GET_INFO || !count)
+        return XR_ERROR_VALIDATION_FAILURE;
+    const char *name = path_text(info->sourcePath);
+    if (!name) return XR_ERROR_PATH_INVALID;
+    uint32_t required = (uint32_t)strlen(name) + 1;
+    *count = required;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < required) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!buffer) return XR_ERROR_VALIDATION_FAILURE;
+    memcpy(buffer, name, required);
+    return XR_SUCCESS;
+}
+
 static XrResult XRAPI_CALL glesSyncActions(XrSession session, const XrActionsSyncInfo *info)
 {
     if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
@@ -549,6 +603,7 @@ static bool action_button_value(HuskXrGlesAction *action, int hand,
     if (strstr(binding, "/x/click")) return (pad->buttons & (1u << 2)) != 0;
     if (strstr(binding, "/y/click")) return (pad->buttons & (1u << 3)) != 0;
     if (strstr(binding, "/squeeze/click")) return (pad->buttons & (1u << (hand ? 5 : 4))) != 0;
+    if (strstr(binding, "/trigger/click")) return pad->triggers[hand ? 1 : 0] > 0.55f;
     if (strstr(binding, "/menu/click")) return (pad->buttons & (1u << 8)) != 0;
     if (strstr(binding, "/thumbstick/click")) return (pad->buttons & (1u << (hand ? 7 : 6))) != 0;
     return false;
@@ -669,6 +724,14 @@ bool husk_xr_gles_has_session(XrInstance instance)
     bool result = g_session && g_session->instance == instance;
     pthread_mutex_unlock(&g_gles_lock);
     return result;
+}
+
+bool husk_xr_gles_has_action_sets(XrInstance instance)
+{
+    for (size_t i = 0; i < g_action_set_count; ++i)
+        if (g_action_sets[i] && g_action_sets[i]->instance == instance)
+            return true;
+    return false;
 }
 
 void husk_xr_gles_set_hand_tracking_enabled(XrInstance instance, bool enabled)
@@ -1581,6 +1644,9 @@ PFN_xrVoidFunction husk_xr_gles_get_proc(const char *name)
     HUSK_GLES_PROC("xrSuggestInteractionProfileBindings", glesSuggestInteractionProfileBindings);
     HUSK_GLES_PROC("xrAttachSessionActionSets", glesAttachSessionActionSets);
     HUSK_GLES_PROC("xrSyncActions", glesSyncActions);
+    HUSK_GLES_PROC("xrGetCurrentInteractionProfile", glesGetCurrentInteractionProfile);
+    HUSK_GLES_PROC("xrEnumerateBoundSourcesForAction", glesEnumerateBoundSourcesForAction);
+    HUSK_GLES_PROC("xrGetInputSourceLocalizedName", glesGetInputSourceLocalizedName);
     HUSK_GLES_PROC("xrGetActionStateBoolean", glesGetActionStateBoolean);
     HUSK_GLES_PROC("xrGetActionStateFloat", glesGetActionStateFloat);
     HUSK_GLES_PROC("xrGetActionStateVector2f", glesGetActionStateVector2f);
