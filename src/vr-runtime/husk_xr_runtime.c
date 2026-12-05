@@ -57,6 +57,21 @@ void husk_xr_tracking_publish_joint(int hand,int joint,float x,float y,float z,
  pthread_mutex_unlock(&lock);
 }
 
+void husk_xr_tracking_publish_pinch(int hand,bool active,float strength,
+                                       float x,float y,float z,bool valid)
+{
+ if(hand<0||hand>1)return;
+ pthread_mutex_lock(&lock);
+ HuskXRHandGesture *gesture=&snapshot.gestures[hand];
+ gesture->pinch_active=(active&&valid)?1:0;
+ gesture->pinch_strength=valid?(strength<0?0:(strength>1?1:strength)):0;
+ gesture->pinch_position[0]=x;
+ gesture->pinch_position[1]=y;
+ gesture->pinch_position[2]=z;
+ gesture->valid=valid?1:0;
+ pthread_mutex_unlock(&lock);
+}
+
 void husk_xr_controller_update(int slot,uint64_t timestamp_ns,bool connected,
                                uint32_t buttons,float lx,float ly,float rx,float ry,
                                float left_trigger,float right_trigger)
