@@ -1560,6 +1560,38 @@ static XrResult XRAPI_CALL glesDestroyHandTrackerEXT(XrHandTrackerEXT handTracke
     return XR_SUCCESS;
 }
 
+/* Approximate joint frame: local +Y follows the outgoing bone.
+ * Vision has no metric 3D joint rotations; roll about the bone remains ambiguous. */
+static XrQuaternionf joint_direction_orientation(XrVector3f from, XrVector3f to)
+{
+    float x=to.x-from.x, y=to.y-from.y, z=to.z-from.z;
+    float length=sqrtf(x*x+y*y+z*z);
+    if(length<1.0e-5f)return (XrQuaternionf){0,0,0,1};
+    x/=length;y/=length;z/=length;
+    /* shortest-arc quaternion rotating local +Y onto the bone direction */
+    float qx=z, qy=0.0f, qz=-x, qw=1.0f+y;
+    float qlen=sqrtf(qx*qx+qy*qy+qz*qz+qw*qw);
+    if(qlen<1.0e-5f)return (XrQuaternionf){1,0,0,0};
+    return (XrQuaternionf){qx/qlen,qy/qlen,qz/qlen,qw/qlen};
+}
+
+static uint32_t joint_child_index(uint32_t joint)
+{
+    if(joint==XR_HAND_JOINT_WRIST_EXT)return XR_HAND_JOINT_PALM_EXT;
+    if(joint==XR_HAND_JOINT_PALM_EXT)return XR_HAND_JOINT_INDEX_METACARPAL_EXT;
+    if(joint>=XR_HAND_JOINT_THUMB_METACARPAL_EXT &&
+       joint<XR_HAND_JOINT_THUMB_TIP_EXT)return joint+1;
+    if(joint>=XR_HAND_JOINT_INDEX_METACARPAL_EXT &&
+       joint<XR_HAND_JOINT_INDEX_TIP_EXT)return joint+1;
+    if(joint>=XR_HAND_JOINT_MIDDLE_METACARPAL_EXT &&
+       joint<XR_HAND_JOINT_MIDDLE_TIP_EXT)return joint+1;
+    if(joint>=XR_HAND_JOINT_RING_METACARPAL_EXT &&
+       joint<XR_HAND_JOINT_RING_TIP_EXT)return joint+1;
+    if(joint>=XR_HAND_JOINT_LITTLE_METACARPAL_EXT &&
+       joint<XR_HAND_JOINT_LITTLE_TIP_EXT)return joint+1;
+    return joint;
+}
+
 static XrResult XRAPI_CALL glesLocateHandJointsEXT(
     XrHandTrackerEXT handTracker, const XrHandJointsLocateInfoEXT *locateInfo,
     XrHandJointLocationsEXT *locations)
@@ -1594,14 +1626,26 @@ static XrResult XRAPI_CALL glesLocateHandJointsEXT(
             { 0.0f, 0.0f, 0.0f, 1.0f },
             { joint->x, joint->y, joint->z }
         };
+        uint32_t childIndex=joint_child_index(i);
+        const HuskXRJoint *child=&snapshot.hands[hand_index][childIndex];
+        if(childIndex!=i && child->valid){
+            world.orientation=joint_direction_orientation(world.position,
+                (XrVector3f){child->x,child->y,child->z});
+        }else if(i>0 && snapshot.hands[hand_index][i-1].valid){
+            const HuskXRJoint *parent=&snapshot.hands[hand_index][i-1];
+            world.orientation=joint_direction_orientation(
+                (XrVector3f){parent->x,parent->y,parent->z},world.position);
+        }
         XrPosef relative = pose_multiply(&inverseBase, &world);
         out->pose.position = relative.position;
-        /* Vision supplies 2D landmarks projected into estimated 3D positions.
-         * It does not supply per-joint rotations; intentionally leave orientation
-         * validity clear instead of inventing a rotation. */
-        out->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT;
+        out->pose.orientation = relative.orientation;
+        /* Position and bone-axis orientation are estimates from Vision's
+         * projected landmarks; rotation around the bone axis is unobservable. */
+        out->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+                             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
         if (baseTracked)
-            out->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+            out->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT |
+                                  XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
     }
     return XR_SUCCESS;
 }
