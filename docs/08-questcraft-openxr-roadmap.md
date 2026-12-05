@@ -71,11 +71,16 @@ verified QuestCraft or HandPhysicsLab implementation:
 
 1. Connect the GLES compositor to Husk's actual full-screen VR presentation
    surface and validate it with a real game EGL context.
-2. Improve hand-joint orientation estimation with a calibrated 3D hand pose
-   provider; current bone-axis orientation has ambiguous roll.
+2. Complete hand quality on-device: validate Vision camera orientation and
+   left/right chirality, add depth-aware or calibrated 3D hand pose, and replace
+   the current bone-axis-only orientation estimate. See
+   [hand tracking status](09-hand-tracking-status.md) for the full acceptance
+   matrix and known limits.
 3. Calibrate Joy-Con-to-hand translation and IMU alignment, then add haptic output
    where the connected controller exposes it.
-4. Wire the host drag state machine into the guest pointer / VR interaction path.
+4. Connect pinch/select and action spaces to the interaction contract used by
+   the target game. The host drag lifecycle is implemented and C-tested, but it
+   is not itself a game-world grab callback or a verified guest pointer path.
 5. Verify exact QuestCraft / MCXR and HandPhysicsLab extension, action, and
    interaction-profile requests; implement only supported contracts.
 6. Port the optional Vulkan path after the GLES path is verified.
