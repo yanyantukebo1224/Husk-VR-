@@ -192,6 +192,7 @@ extension HuskVRTracking:ARSessionDelegate{
 
 struct HuskVRHubView:View{
  @StateObject private var tracking=HuskVRTracking.shared
+ @ObservedObject private var presentation=HuskXRPresentation.shared
  var body:some View{
   Form{
    Section("HuskXR host sensors"){
@@ -203,6 +204,14 @@ struct HuskVRHubView:View{
     Button(tracking.running ? "Stop tracking":"Start tracking"){
      tracking.running ? tracking.stop():tracking.start()
     }
+   }
+   Section("VR presentation"){
+    Toggle("Immersive game UI",isOn:Binding(
+     get:{presentation.isImmersive},
+     set:{presentation.setImmersive($0)}
+    ))
+    Text("Hides Husk's game toolbar, performance labels, virtual pad and host overlays. Triple-tap with three fingers in the game to reveal the controls temporarily; turn this off from the revealed toolbar to restore the normal interface.")
+     .font(.footnote).foregroundStyle(.secondary)
    }
    Section("Stereo rendering"){
     NavigationLink(destination: HuskXRStereoPreview()) {
