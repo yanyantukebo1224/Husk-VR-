@@ -57,6 +57,16 @@ int main(void)
     husk_xr_drag_update(1,false,0,0,0,false);
     assert(husk_xr_drag_copy(1,&drag) && !drag.active && drag.cancelled);
 
+    /* Normal camera-frame publication must not restart an active pinch drag. */
+    husk_xr_drag_update(0,true,2.0f,2.0f,2.0f,true);
+    husk_xr_tracking_begin_hand_frame();
+    assert(husk_xr_drag_copy(0,&drag) && drag.active && !drag.cancelled);
+    husk_xr_drag_update(0,true,2.5f,1.5f,2.25f,true);
+    assert(husk_xr_drag_copy(0,&drag) && drag.active);
+    assert(drag.delta[0]>0.49f && drag.delta[1]<-0.49f && drag.delta[2]>0.24f);
+    husk_xr_drag_update(0,false,2.5f,1.5f,2.25f,true);
+    assert(husk_xr_drag_copy(0,&drag) && !drag.active && drag.ended);
+
     /* A missing hand in the next camera frame must not leak old joint data. */
     husk_xr_tracking_begin_hand_frame();
     assert(husk_xr_tracking_copy(&snapshot));
