@@ -51,6 +51,10 @@ final class HuskVRTracking: NSObject, ObservableObject {
 
  func stop(){
   session.pause()
+  // Drain any in-flight Vision frame before clearing the shared C snapshot;
+  // otherwise a late inference could republish stale hands after Stop.
+  queue.sync { lastPinchActive=[false,false] }
+  lastVisionTimestamp=0
   husk_xr_tracking_reset()
   husk_xr_runtime_stop()
   running=false
