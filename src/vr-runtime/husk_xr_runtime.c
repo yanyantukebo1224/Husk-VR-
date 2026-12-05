@@ -35,6 +35,7 @@ void husk_xr_tracking_begin_hand_frame(void)
  pthread_mutex_lock(&lock);
  memset(snapshot.hand_active,0,sizeof(snapshot.hand_active));
  memset(snapshot.hands,0,sizeof(snapshot.hands));
+ memset(snapshot.gestures,0,sizeof(snapshot.gestures));
  pthread_mutex_unlock(&lock);
 }
 
@@ -106,7 +107,7 @@ bool husk_xr_tracking_copy(HuskXRTrackingSnapshot *out)
  pthread_mutex_lock(&lock);
  memcpy(out,&snapshot,sizeof(*out));
  pthread_mutex_unlock(&lock);
- return out->head_valid!=0;
+ return true;
 }
 
 bool husk_xr_runtime_start(void)
