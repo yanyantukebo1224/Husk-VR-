@@ -147,6 +147,7 @@ typedef struct HuskXrGlesSession {
 static pthread_mutex_t g_gles_lock = PTHREAD_MUTEX_INITIALIZER;
 static XrInstance g_enabled_instance;
 static XrInstance g_hand_tracking_instance;
+static XrInstance g_hand_interaction_instance;
 static HuskXrGlesActionSet *g_action_sets[HUSK_XR_GLES_MAX_ACTION_SETS];
 static size_t g_action_set_count;
 static HuskXrPathEntry g_paths[HUSK_XR_GLES_MAX_PATHS];
@@ -492,8 +493,17 @@ static XrResult XRAPI_CALL glesGetCurrentInteractionProfile(XrSession session,
     HuskXRTrackingSnapshot snapshot = action_snapshot();
     int hand = strstr(user, "/right") ? 1 : 0;
     uint32_t slot = action_controller_slot(hand, &snapshot);
-    bool available = snapshot.hand_active[hand] || snapshot.controllers[slot].connected;
-    if (!available) { state->interactionProfile = XR_NULL_PATH; return XR_SUCCESS; }
+    bool controller_available = snapshot.controllers[slot].connected != 0;
+    bool hand_available = snapshot.hand_active[hand] != 0;
+    if (!controller_available && !hand_available) {
+        state->interactionProfile = XR_NULL_PATH;
+        return XR_SUCCESS;
+    }
+    if (!controller_available && hand_available &&
+        husk_xr_gles_hand_interaction_enabled(g_session->instance)) {
+        return glesStringToPath(g_session->instance,
+            "/interaction_profiles/ext/hand_interaction_ext", &state->interactionProfile);
+    }
     return glesStringToPath(g_session->instance,
         "/interaction_profiles/khr/simple_controller", &state->interactionProfile);
 }
@@ -578,9 +588,17 @@ static HuskXRTrackingSnapshot action_snapshot(void)
     HuskXRTrackingSnapshot snapshot; memset(&snapshot, 0, sizeof(snapshot));
     (void)husk_xr_tracking_copy(&snapshot); return snapshot;
 }
-static const char *action_binding(HuskXrGlesAction *action)
+static const char *action_binding(HuskXrGlesAction *action, int hand)
 {
-    return action->binding_count ? path_text(action->bindings[0]) : NULL;
+    const char *fallback = NULL;
+    for (size_t i = 0; i < action->binding_count; ++i) {
+        const char *path = path_text(action->bindings[i]);
+        if (!path) continue;
+        if (!fallback) fallback = path;
+        if (hand == 0 && strstr(path, "/user/hand/left/")) return path;
+        if (hand == 1 && strstr(path, "/user/hand/right/")) return path;
+    }
+    return fallback;
 }
 static uint32_t action_controller_slot(int hand, HuskXRTrackingSnapshot *snapshot)
 {
@@ -590,9 +608,11 @@ static uint32_t action_controller_slot(int hand, HuskXRTrackingSnapshot *snapsho
 static bool action_button_value(HuskXrGlesAction *action, int hand,
     HuskXRTrackingSnapshot *snapshot, bool *active)
 {
-    const char *binding = action_binding(action);
+    const char *binding = action_binding(action, hand);
     *active = false;
-    if (binding && (strstr(binding, "/select/click") || strstr(binding, "/pinch"))) {
+    if (binding && (strstr(binding, "/input/select/click") ||
+                    strstr(binding, "/input/pinch_ext/value") ||
+                    strstr(binding, "/input/pinch"))) {
         HuskXRHandGesture *gesture = &snapshot->gestures[hand];
         *active = gesture->valid != 0 && snapshot->hand_active[hand] != 0;
         return *active && gesture->pinch_active;
@@ -635,9 +655,12 @@ static XrResult XRAPI_CALL glesGetActionStateFloat(XrSession session,
     if (action->type != XR_ACTION_TYPE_FLOAT_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
     HuskXRTrackingSnapshot snapshot = action_snapshot();
     int hand = action_hand_index(action, info->subactionPath);
-    const char *binding = action_binding(action);
+    const char *binding = action_binding(action, hand);
     bool active = false; float value = 0;
-    if (binding && (strstr(binding, "/select") || strstr(binding, "/pinch"))) {
+    if (binding && (strstr(binding, "/input/pinch_ext/value") ||
+                    strstr(binding, "/input/aim_activate_ext/value") ||
+                    strstr(binding, "/input/select") ||
+                    strstr(binding, "/input/pinch"))) {
         active = snapshot.gestures[hand].valid && snapshot.hand_active[hand];
         value = snapshot.gestures[hand].pinch_strength;
     } else {
@@ -661,7 +684,7 @@ static XrResult XRAPI_CALL glesGetActionStateVector2f(XrSession session,
     int hand = action_hand_index(action, info->subactionPath);
     uint32_t slot = action_controller_slot(hand, &snapshot);
     HuskXRControllerState *pad = &snapshot.controllers[slot];
-    const char *binding = action_binding(action);
+    const char *binding = action_binding(action, hand);
     float x = 0, y = 0;
     if (pad->connected) {
         if (binding && strstr(binding, "/right")) { x = pad->right_stick[0]; y = pad->right_stick[1]; }
@@ -752,6 +775,22 @@ bool husk_xr_gles_hand_tracking_enabled(XrInstance instance)
 {
     pthread_mutex_lock(&g_gles_lock);
     bool enabled = instance && g_hand_tracking_instance == instance;
+    pthread_mutex_unlock(&g_gles_lock);
+    return enabled;
+}
+
+void husk_xr_gles_set_hand_interaction_enabled(XrInstance instance, bool enabled)
+{
+    pthread_mutex_lock(&g_gles_lock);
+    if (enabled) g_hand_interaction_instance = instance;
+    else if (g_hand_interaction_instance == instance) g_hand_interaction_instance = XR_NULL_HANDLE;
+    pthread_mutex_unlock(&g_gles_lock);
+}
+
+bool husk_xr_gles_hand_interaction_enabled(XrInstance instance)
+{
+    pthread_mutex_lock(&g_gles_lock);
+    bool enabled = instance && g_hand_interaction_instance == instance;
     pthread_mutex_unlock(&g_gles_lock);
     return enabled;
 }
