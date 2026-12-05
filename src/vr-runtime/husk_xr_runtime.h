@@ -89,6 +89,7 @@ bool husk_xr_tracking_copy(HuskXRTrackingSnapshot *);
 /* GameController fallback: button/axis state only, not a spatial controller pose. */
 void husk_xr_controller_update(int,uint64_t,bool,uint32_t,float,float,float,float,float,float);
 bool husk_xr_controller_copy(int,HuskXRControllerState *);
+bool husk_xr_tracking_get_hand_anchor(int,float *,float *);
 void husk_xr_controller_pose_update(int,uint64_t,float,float,float,float,float,float,float,bool);
 
 typedef enum HuskXRRuntimeState {
