@@ -249,7 +249,7 @@ struct HuskVRHubView:View{
      get:{presentation.isImmersive},
      set:{presentation.setImmersive($0)}
     ))
-    Text("Hides Husk's game toolbar, performance labels, virtual pad and host overlays. Triple-tap with three fingers in the game to reveal the controls temporarily; turn this off from the revealed toolbar to restore the normal interface.")
+    Text("Hides Husk's game toolbar, performance labels, virtual pad and host overlays. There is no emergency three-finger reveal gesture yet; disable immersive presentation from this settings screen when you return to the host UI.")
      .font(.footnote).foregroundStyle(.secondary)
    }
    Section("Stereo rendering"){
@@ -258,11 +258,11 @@ struct HuskVRHubView:View{
     }
    }
    Section("Accuracy"){
-    Text("The bridge uses the 26-joint OpenXR hand-joint ordering. Vision provides 21 2D landmarks; palm and metacarpal positions are estimated, and depth is estimated from apparent palm width (with a fallback), not measured by a depth sensor. This is approximate 3D tracking, not calibrated metric hand tracking.")
+    Text("The OpenXR bridge exposes 26 joint positions from 21 Vision landmarks. Palm/metacarpal positions and depth are estimated. Joint rotations are not currently marked valid because Vision does not measure 3D joint orientation. Pinch uses thumb/index tip distance with hysteresis. This is approximate 3D hand tracking, not calibrated metric tracking.")
      .font(.footnote).foregroundStyle(.secondary)
    }
    Section("QuestCraft"){
-    Text("Not integrated yet. OpenXR loader ABI, stereo compositor, Android VR bridge and QuestCraft launch flow remain separate milestones.")
+    Text("The GLES runtime, hand-joint position extension and basic OpenXR actions are implemented. Joy-Con buttons/sticks/triggers can feed actions alongside pinch input. Controller 6DoF pose, haptics, full-screen stereo presentation, and QuestCraft/HandPhysicsLab compatibility are not yet verified.")
      .font(.footnote).foregroundStyle(.secondary)
    }
   }
