@@ -54,6 +54,7 @@ jobs:
     # sources. The resulting IPA is sideloadable and intentionally omits only
     # the optional PS4 module, whose separate source trees are not in this repo.
     runs-on: macos-15
+    # [build-ipa] Explicit full-build request for the current VR runtime.
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
