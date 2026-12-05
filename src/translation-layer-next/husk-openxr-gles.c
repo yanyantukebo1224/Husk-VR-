@@ -475,6 +475,9 @@ static XrResult XRAPI_CALL glesAttachSessionActionSets(XrSession session,
     return XR_SUCCESS;
 }
 
+static HuskXRTrackingSnapshot action_snapshot(void);
+static uint32_t action_controller_slot(int hand, HuskXRTrackingSnapshot *snapshot);
+
 static XrResult XRAPI_CALL glesGetCurrentInteractionProfile(XrSession session,
     XrPath topLevelUserPath, XrInteractionProfileState *state)
 {
