@@ -54,6 +54,24 @@ int main(void)
     assert(!husk_xr_controller_copy(4, &snapshot.controllers[0]));
     assert(!husk_xr_tracking_copy(NULL));
 
+    HuskXRFrameState frame;
+    assert(husk_xr_frame_begin(222222222u, true, &frame));
+    assert(frame.frame_index == 1u);
+    assert(frame.predicted_display_time_ns == 222222222u);
+    assert(frame.should_render);
+    assert(frame.eyes[0].position[0] < frame.eyes[1].position[0]);
+    assert(frame.eyes[0].orientation_xyzw[3] == 1.0f);
+    assert(frame.eyes[0].fov[0] < 0.0f && frame.eyes[0].fov[1] > 0.0f);
+    /* A second begin is invalid until the active frame has ended. */
+    assert(!husk_xr_frame_begin(333333333u, true, &frame));
+    assert(husk_xr_frame_end(1u, true));
+    assert(!husk_xr_frame_end(1u, true));
+    assert(husk_xr_frame_begin(444444444u, true, &frame));
+    assert(husk_xr_frame_end(frame.frame_index, false));
+    uint64_t begun=0,submitted=0,dropped=0;
+    husk_xr_frame_get_stats(&begun,&submitted,&dropped);
+    assert(begun==2u && submitted==1u && dropped==1u);
+
     puts("HuskXR bridge tests passed");
     return 0;
 }
