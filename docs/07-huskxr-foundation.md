@@ -44,3 +44,29 @@ not a drop-in APK integration.
 5. Integrate QuestCraft's launcher and dependencies and test on hardware.
 
 Reference: https://registry.khronos.org/OpenXR/
+
+
+## Stereo frame/compositor foundation
+
+- The C bridge now has a serialized frame begin/end lifecycle, frame counters,
+  predicted display timestamps, and left/right eye poses offset by a nominal
+  64 mm IPD.
+- The current eye FOV is a symmetric 90-degree preview default, not a measured
+  headset profile. The eye pose and FOV values are internal bridge data, not
+  `XrView` structures.
+- The Swift Metal compositor allocates two independent eye render targets,
+  renders a calibration pattern when no external eye texture is submitted, and
+  composites both views side-by-side to an `MTKView`.
+- External renderers can submit one `MTLTexture` per eye through
+  `HuskXRStereoRenderer.shared.submitEyeTexture(_:eye:)`.
+- Radial lens distortion is configurable but defaults to zero because lens
+  coefficients must be measured for the actual phone headset.
+
+This is a **stereo compositor prototype**, not yet an OpenXR swapchain or
+`XR_KHR_metal_enable` implementation. The current calibration scene does not
+render QuestCraft or a 3D game world. The Khronos loader negotiation ABI,
+OpenXR instance/session/space/swapchain commands, Metal graphics binding,
+projection layer submission, and runtime manifest integration remain to be
+implemented and validated. iOS does not provide the conventional desktop
+active-runtime manifest discovery model, so the eventual design must include
+an in-process Husk runtime path in addition to any loader-compatible build.
