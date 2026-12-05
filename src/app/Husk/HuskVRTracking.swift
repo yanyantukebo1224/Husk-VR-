@@ -349,7 +349,7 @@ struct HuskVRHubView:View{
     }
    }
    Section("Accuracy"){
-    Text("The OpenXR bridge exposes 26 joint positions from 21 Vision landmarks. Palm/metacarpal positions and depth are estimated. Bone-axis rotations are estimated from adjacent landmarks and are approximate; rotation around each bone axis remains ambiguous because Vision does not measure full 3D joint orientation. Pinch uses thumb/index tip distance with hysteresis. This is approximate 3D hand tracking, not calibrated metric tracking.")
+    Text("The OpenXR bridge exposes 26 joints from 21 Vision landmarks; palm/metacarpals are inferred. LiDAR-capable devices use ARKit scene depth per landmark; devices without it (including iPhone 16e) estimate one hand depth from palm width. Bone-axis rotations are approximate and lack roll. Pinch uses palm-width-normalized fingertip distance with hysteresis. This is not fully calibrated metric hand tracking.")
      .font(.footnote).foregroundStyle(.secondary)
    }
    Section("QuestCraft"){
