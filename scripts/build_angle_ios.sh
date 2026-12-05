@@ -94,6 +94,7 @@ angle_build () {
 # points through eglGetProcAddress, so EGL is the only surface that must be
 # reachable by its standard name.
 echo "==> building ANGLE for iOS arm64, pass 1 (log: $LOG)"
+echo "    ENABLE_WEBGL_WEBGPU=NO (EGL/GLES + Metal only; no WebGPU.framework dependency)"
 angle_build ""
 
 echo "==> generating EGL symbol aliases"
