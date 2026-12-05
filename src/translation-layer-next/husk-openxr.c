@@ -137,7 +137,8 @@ static XrResult XRAPI_CALL oxrDestroyInstance(XrInstance instance)
         pthread_mutex_unlock(&g_lock);
         return XR_ERROR_HANDLE_INVALID;
     }
-    if (g_instance->sessions || husk_xr_gles_has_session(instance)) {
+    if (g_instance->sessions || husk_xr_gles_has_session(instance) ||
+        husk_xr_gles_has_action_sets(instance)) {
         pthread_mutex_unlock(&g_lock);
         return XR_ERROR_CALL_ORDER_INVALID;
     }
@@ -366,7 +367,8 @@ static void install_interposes(void)
         "xrDestroySpace", "xrLocateSpace", "xrGetOpenGLESGraphicsRequirementsKHR",
         "xrStringToPath", "xrPathToString", "xrCreateActionSet", "xrDestroyActionSet",
         "xrCreateAction", "xrDestroyAction", "xrSuggestInteractionProfileBindings",
-        "xrAttachSessionActionSets", "xrSyncActions", "xrGetActionStateBoolean",
+        "xrAttachSessionActionSets", "xrSyncActions", "xrGetCurrentInteractionProfile",
+        "xrEnumerateBoundSourcesForAction", "xrGetInputSourceLocalizedName", "xrGetActionStateBoolean",
         "xrGetActionStateFloat", "xrGetActionStateVector2f", "xrGetActionStatePose",
         "xrCreateActionSpace", "xrCreateHandTrackerEXT", "xrDestroyHandTrackerEXT",
         "xrLocateHandJointsEXT"
