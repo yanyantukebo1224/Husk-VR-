@@ -38,6 +38,15 @@ fetch virgl https://github.com/utmapp/virglrenderer.git "$VIRGL_COMMIT"
 
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 
+# virglrenderer's Meson build imports yaml to generate Gallium entrypoints.
+# Homebrew's runner Python does not ship PyYAML, and the cross build must not
+# depend on a globally modified Homebrew environment. Install it into a local
+# build-only target and expose it to Meson's configured Python via PYTHONPATH.
+PYTHON_DEPS="$HUSK_ROOT/build/python-deps"
+mkdir -p "$PYTHON_DEPS"
+python3 -m pip install --disable-pip-version-check --quiet --target "$PYTHON_DEPS" PyYAML
+export PYTHONPATH="$PYTHON_DEPS${PYTHONPATH:+:$PYTHONPATH}"
+
 echo "==> libepoxy"
 # epoxy dlopens EGL by a hardcoded per-platform name, and on iOS that is
 # "EGL.framework/EGL". UTM satisfies it by packaging ANGLE as a framework; Husk
