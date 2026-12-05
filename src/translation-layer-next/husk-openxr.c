@@ -12,6 +12,10 @@
 /* QuestCraft's Android loader calls these platform entry points before the
  * first OpenXR instance. The structures use opaque pointers, so the ABI can
  * be validated on iOS without importing Android headers. */
+/* openxr_platform.h exposes Android function-pointer signatures using JNI's
+ * opaque jobject. The guest ABI needs only the pointer type on this iOS host. */
+struct _jobject;
+typedef struct _jobject *jobject;
 #define XR_USE_PLATFORM_ANDROID 1
 #include "openxr/openxr_platform.h"
 #undef XR_USE_PLATFORM_ANDROID
@@ -324,11 +328,8 @@ static XrResult XRAPI_CALL oxrEnumerateEnvironmentBlendModes(
     return XR_SUCCESS;
 }
 
-/*
- * The graphics binding is intentionally not accepted yet. The runtime does
- * not advertise XR_KHR_vulkan_enable/enable2 or XR_KHR_opengl_es_enable until
- * it can allocate real guest swapchain images and present submitted layers.
- */
+/* GLES sessions are delegated to the ANGLE-backed swapchain implementation.
+ * Vulkan remains unadvertised until its separate MoltenVK binding is complete. */
 static XrResult XRAPI_CALL oxrCreateSession(
     XrInstance instance, const XrSessionCreateInfo *createInfo,
     XrSession *session)
