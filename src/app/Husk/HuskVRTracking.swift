@@ -43,6 +43,11 @@ final class HuskVRTracking: NSObject, ObservableObject {
   let config=ARWorldTrackingConfiguration()
   config.worldAlignment = .gravity
   config.isLightEstimationEnabled=false
+  // Prefer per-pixel depth on LiDAR-capable devices. iPhone models without
+  // scene depth keep the explicitly marked palm-scale monocular fallback.
+  if ARWorldTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
+   config.frameSemantics.insert(.smoothedSceneDepth)
+  }
   session.run(config,options:[.resetTracking,.removeExistingAnchors])
   _ = husk_xr_runtime_start()
   running=true
@@ -154,6 +159,26 @@ final class HuskVRTracking: NSObject, ObservableObject {
   status=message
  }
 
+ /// Read registered ARKit scene depth at a Vision landmark when the device
+ /// supplies it. The iPhone 16e fallback remains monocular because it has no
+ /// LiDAR depth sensor; this function never fabricates a measurement.
+ private func measuredSceneDepth(_ point:VNRecognizedPoint,frame:ARFrame)->Float?{
+  guard let map=frame.smoothedSceneDepth?.depthMap else{return nil}
+  CVPixelBufferLockBaseAddress(map,.readOnly)
+  defer{CVPixelBufferUnlockBaseAddress(map,.readOnly)}
+  guard let base=CVPixelBufferGetBaseAddress(map) else{return nil}
+  let width=CVPixelBufferGetWidth(map)
+  let height=CVPixelBufferGetHeight(map)
+  guard width>0,height>0 else{return nil}
+  let x=min(width-1,max(0,Int(point.location.x*CGFloat(width))))
+  let y=min(height-1,max(0,Int((1-point.location.y)*CGFloat(height))))
+  let row=base.advanced(by:y*CVPixelBufferGetBytesPerRow(map))
+    .assumingMemoryBound(to:Float32.self)
+  let depth=row[x]
+  guard depth.isFinite,depth>=0.15,depth<=3.0 else{return nil}
+  return depth
+ }
+
  private func publish(_ point:SIMD3<Float>?,confidence:Float,hand:Int,joint:Int){
   guard let point else{
    husk_xr_tracking_publish_joint(Int32(hand),Int32(joint),0,0,0,0,false)
@@ -179,7 +204,8 @@ final class HuskVRTracking: NSObject, ObservableObject {
    var confidence=[Float](repeating:0,count:names.count)
    for (index,name) in names.enumerated(){
     if let point=try? observation.recognizedPoint(name),point.confidence>0.10{
-     positions[index]=worldPoint(point,camera:camera,depth:handDepth)
+     let depth=measuredSceneDepth(point,frame:frame) ?? handDepth
+     positions[index]=worldPoint(point,camera:camera,depth:depth)
      confidence[index]=Float(point.confidence)
     }
    }
