@@ -17,12 +17,101 @@ static struct { const char *name; void *fn; } hooks[64];
 static size_t hook_count;
 static void *fake_context = (void *)(uintptr_t)0x1234;
 
+static unsigned fake_next_object = 10;
+static unsigned fake_draw_count;
 static void *fake_egl_get_current_context(void) { return fake_context; }
+static void fake_gen_textures(int n, unsigned *ids)
+{
+    for (int i = 0; i < n; ++i) ids[i] = ++fake_next_object;
+}
+static void fake_delete_textures(int n, const unsigned *ids) { (void)n; (void)ids; }
+static void fake_bind_texture(unsigned target, unsigned texture) { (void)target; (void)texture; }
+static void fake_tex_storage_2d(unsigned target, int levels, unsigned format, int w, int h)
+{ (void)target; (void)levels; (void)format; (void)w; (void)h; }
+static void fake_tex_storage_3d(unsigned target, int levels, unsigned format, int w, int h, int d)
+{ (void)target; (void)levels; (void)format; (void)w; (void)h; (void)d; }
+static void fake_tex_parameteri(unsigned target, unsigned name, int value)
+{ (void)target; (void)name; (void)value; }
+static unsigned fake_create_shader(unsigned type) { (void)type; return ++fake_next_object; }
+static void fake_shader_source(unsigned shader, int count, const char *const *source, const int *length)
+{ (void)shader; (void)count; (void)source; (void)length; }
+static void fake_compile_shader(unsigned shader) { (void)shader; }
+static void fake_get_shaderiv(unsigned shader, unsigned pname, int *value)
+{ (void)shader; (void)pname; *value = 1; }
+static unsigned fake_create_program(void) { return ++fake_next_object; }
+static void fake_attach_shader(unsigned program, unsigned shader) { (void)program; (void)shader; }
+static void fake_link_program(unsigned program) { (void)program; }
+static void fake_get_programiv(unsigned program, unsigned pname, int *value)
+{ (void)program; (void)pname; *value = 1; }
+static void fake_delete_shader(unsigned shader) { (void)shader; }
+static void fake_delete_program(unsigned program) { (void)program; }
+static void fake_use_program(unsigned program) { (void)program; }
+static int fake_get_uniform_location(unsigned program, const char *name)
+{ (void)program; (void)name; return 1; }
+static void fake_uniform1i(int location, int value) { (void)location; (void)value; }
+static void fake_uniform1f(int location, float value) { (void)location; (void)value; }
+static void fake_uniform4f(int location, float a, float b, float d, float e)
+{ (void)location; (void)a; (void)b; (void)d; (void)e; }
+static void fake_active_texture(unsigned texture) { (void)texture; }
+static void fake_draw_arrays(unsigned mode, int first, int count)
+{ (void)mode; (void)first; (void)count; ++fake_draw_count; }
+static void fake_viewport(int x, int y, int w, int h)
+{ (void)x; (void)y; (void)w; (void)h; }
+static void fake_get_integerv(unsigned name, int *value)
+{
+    if (name == 0x0BA2) { value[0] = 0; value[1] = 0; value[2] = 1024; value[3] = 512; }
+    else *value = 0;
+}
+static unsigned char fake_is_enabled(unsigned cap) { (void)cap; return 0; }
+static void fake_enable(unsigned cap) { (void)cap; }
+static void fake_disable(unsigned cap) { (void)cap; }
+static void fake_bind_framebuffer(unsigned target, unsigned framebuffer)
+{ (void)target; (void)framebuffer; }
+static void fake_bind_vertex_array(unsigned array) { (void)array; }
+static void fake_color_mask(unsigned char r, unsigned char g, unsigned char b, unsigned char a)
+{ (void)r; (void)g; (void)b; (void)a; }
+static void fake_get_booleanv(unsigned name, unsigned char *value)
+{ (void)name; value[0] = value[1] = value[2] = value[3] = 1; }
+static unsigned fake_get_error(void) { return 0; }
 
 void *tl_egl_resolve(const char *name)
 {
-    if (strcmp(name, "eglGetCurrentContext") == 0)
-        return (void *)fake_egl_get_current_context;
+#define FAKE(n, f) if (strcmp(name, n) == 0) return (void *)f
+    FAKE("eglGetCurrentContext", fake_egl_get_current_context);
+    FAKE("glGenTextures", fake_gen_textures);
+    FAKE("glDeleteTextures", fake_delete_textures);
+    FAKE("glBindTexture", fake_bind_texture);
+    FAKE("glTexStorage2D", fake_tex_storage_2d);
+    FAKE("glTexStorage3D", fake_tex_storage_3d);
+    FAKE("glTexParameteri", fake_tex_parameteri);
+    FAKE("glCreateShader", fake_create_shader);
+    FAKE("glShaderSource", fake_shader_source);
+    FAKE("glCompileShader", fake_compile_shader);
+    FAKE("glGetShaderiv", fake_get_shaderiv);
+    FAKE("glCreateProgram", fake_create_program);
+    FAKE("glAttachShader", fake_attach_shader);
+    FAKE("glLinkProgram", fake_link_program);
+    FAKE("glGetProgramiv", fake_get_programiv);
+    FAKE("glDeleteShader", fake_delete_shader);
+    FAKE("glDeleteProgram", fake_delete_program);
+    FAKE("glUseProgram", fake_use_program);
+    FAKE("glGetUniformLocation", fake_get_uniform_location);
+    FAKE("glUniform1i", fake_uniform1i);
+    FAKE("glUniform1f", fake_uniform1f);
+    FAKE("glUniform4f", fake_uniform4f);
+    FAKE("glActiveTexture", fake_active_texture);
+    FAKE("glDrawArrays", fake_draw_arrays);
+    FAKE("glViewport", fake_viewport);
+    FAKE("glGetIntegerv", fake_get_integerv);
+    FAKE("glIsEnabled", fake_is_enabled);
+    FAKE("glEnable", fake_enable);
+    FAKE("glDisable", fake_disable);
+    FAKE("glBindFramebuffer", fake_bind_framebuffer);
+    FAKE("glBindVertexArray", fake_bind_vertex_array);
+    FAKE("glColorMask", fake_color_mask);
+    FAKE("glGetBooleanv", fake_get_booleanv);
+    FAKE("glGetError", fake_get_error);
+#undef FAKE
     return NULL;
 }
 
@@ -55,6 +144,12 @@ typedef struct {
     XrVersion minApiVersionSupported;
     XrVersion maxApiVersionSupported;
 } TestGraphicsRequirementsGLES;
+
+typedef struct {
+    XrStructureType type;
+    void *next;
+    unsigned int image;
+} TestSwapchainImageGLES;
 
 int main(void)
 {
@@ -227,6 +322,79 @@ int main(void)
     assert(located == 2);
     assert(views[0].pose.position.x < views[1].pose.position.x);
 
+    assert(gipa(instance, "xrCreateSwapchain", &proc) == XR_SUCCESS);
+    XrResult (*create_swapchain)(XrSession, const XrSwapchainCreateInfo *, XrSwapchain *) =
+        (XrResult (*)(XrSession, const XrSwapchainCreateInfo *, XrSwapchain *))proc;
+    XrSwapchainCreateInfo swapchain_info = {0};
+    swapchain_info.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
+    swapchain_info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    swapchain_info.format = 0x8058; /* GL_RGBA8 */
+    swapchain_info.sampleCount = 1;
+    swapchain_info.width = 256;
+    swapchain_info.height = 256;
+    swapchain_info.faceCount = 1;
+    swapchain_info.arraySize = 2;
+    swapchain_info.mipCount = 1;
+    XrSwapchain swapchain = XR_NULL_HANDLE;
+    assert(create_swapchain(session, &swapchain_info, &swapchain) == XR_SUCCESS);
+
+    assert(gipa(instance, "xrEnumerateSwapchainImages", &proc) == XR_SUCCESS);
+    XrResult (*enumerate_images)(XrSwapchain, uint32_t, uint32_t *,
+        XrSwapchainImageBaseHeader *) =
+        (XrResult (*)(XrSwapchain, uint32_t, uint32_t *, XrSwapchainImageBaseHeader *))proc;
+    TestSwapchainImageGLES swapchain_images[3] = {{0}};
+    for (int i = 0; i < 3; ++i) swapchain_images[i].type = (XrStructureType)1000024002;
+    uint32_t image_count = 0;
+    assert(enumerate_images(swapchain, 3, &image_count,
+        (XrSwapchainImageBaseHeader *)swapchain_images) == XR_SUCCESS);
+    assert(image_count == 3 && swapchain_images[0].image != 0);
+
+    assert(gipa(instance, "xrAcquireSwapchainImage", &proc) == XR_SUCCESS);
+    XrResult (*acquire_image)(XrSwapchain, const XrSwapchainImageAcquireInfo *, uint32_t *) =
+        (XrResult (*)(XrSwapchain, const XrSwapchainImageAcquireInfo *, uint32_t *))proc;
+    XrSwapchainImageAcquireInfo acquire_info = {0};
+    acquire_info.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO;
+    uint32_t image_index = 99;
+    assert(acquire_image(swapchain, &acquire_info, &image_index) == XR_SUCCESS);
+    assert(image_index < 3);
+
+    assert(gipa(instance, "xrWaitSwapchainImage", &proc) == XR_SUCCESS);
+    XrResult (*wait_image)(XrSwapchain, const XrSwapchainImageWaitInfo *) =
+        (XrResult (*)(XrSwapchain, const XrSwapchainImageWaitInfo *))proc;
+    XrSwapchainImageWaitInfo wait_image_info = {0};
+    wait_image_info.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO;
+    wait_image_info.timeout = XR_INFINITE_DURATION;
+    assert(wait_image(swapchain, &wait_image_info) == XR_SUCCESS);
+
+    assert(gipa(instance, "xrReleaseSwapchainImage", &proc) == XR_SUCCESS);
+    XrResult (*release_image)(XrSwapchain, const XrSwapchainImageReleaseInfo *) =
+        (XrResult (*)(XrSwapchain, const XrSwapchainImageReleaseInfo *))proc;
+    XrSwapchainImageReleaseInfo release_info = {0};
+    release_info.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO;
+    assert(release_image(swapchain, &release_info) == XR_SUCCESS);
+
+    XrCompositionLayerProjectionView projection_views[2] = {{0}};
+    for (int eye = 0; eye < 2; ++eye) {
+        projection_views[eye].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+        projection_views[eye].pose.orientation.w = 1.0f;
+        projection_views[eye].fov.angleLeft = -0.785f;
+        projection_views[eye].fov.angleRight = 0.785f;
+        projection_views[eye].fov.angleUp = 0.785f;
+        projection_views[eye].fov.angleDown = -0.785f;
+        projection_views[eye].subImage.swapchain = swapchain;
+        projection_views[eye].subImage.imageRect.extent.width = 256;
+        projection_views[eye].subImage.imageRect.extent.height = 256;
+        projection_views[eye].subImage.imageArrayIndex = (uint32_t)eye;
+    }
+    XrCompositionLayerProjection projection = {0};
+    projection.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+    projection.space = space;
+    projection.viewCount = 2;
+    projection.views = projection_views;
+    const XrCompositionLayerBaseHeader *layers[] = {
+        (const XrCompositionLayerBaseHeader *)&projection
+    };
+
     assert(gipa(instance, "xrEndFrame", &proc) == XR_SUCCESS);
     XrResult (*end_frame)(XrSession, const XrFrameEndInfo *) =
         (XrResult (*)(XrSession, const XrFrameEndInfo *))proc;
@@ -234,7 +402,14 @@ int main(void)
     end_info.type = XR_TYPE_FRAME_END_INFO;
     end_info.displayTime = frame_state.predictedDisplayTime;
     end_info.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    end_info.layerCount = 1;
+    end_info.layers = layers;
     assert(end_frame(session, &end_info) == XR_SUCCESS);
+    assert(fake_draw_count == 2);
+
+    assert(gipa(instance, "xrDestroySwapchain", &proc) == XR_SUCCESS);
+    XrResult (*destroy_swapchain)(XrSwapchain) = (XrResult (*)(XrSwapchain))proc;
+    assert(destroy_swapchain(swapchain) == XR_SUCCESS);
 
     assert(gipa(instance, "xrDestroySpace", &proc) == XR_SUCCESS);
     XrResult (*destroy_space)(XrSpace) = (XrResult (*)(XrSpace))proc;
