@@ -266,6 +266,17 @@ int main(void)
     assert(get_props(instance, &ip) == XR_SUCCESS);
     assert(strcmp(ip.runtimeName, "HuskXR iOS") == 0);
 
+    PFN_xrGetSystemProperties get_system_properties = NULL;
+    assert(gipa(instance,"xrGetSystemProperties",
+                (PFN_xrVoidFunction *)&get_system_properties)==XR_SUCCESS);
+    XrSystemHandTrackingPropertiesEXT hand_system={0};
+    hand_system.type=XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT;
+    XrSystemProperties system_properties={0};
+    system_properties.type=XR_TYPE_SYSTEM_PROPERTIES;
+    system_properties.next=&hand_system;
+    assert(get_system_properties(instance,1,&system_properties)==XR_SUCCESS);
+    assert(hand_system.supportsHandTracking==XR_TRUE);
+
     PFN_xrGetSystem get_system = NULL;
     assert(gipa(instance, "xrGetSystem", (PFN_xrVoidFunction *)&get_system) == XR_SUCCESS);
     XrSystemGetInfo gi = {0};
