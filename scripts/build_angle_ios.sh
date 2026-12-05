@@ -60,15 +60,19 @@ angle_build () {
         ldflags=("OTHER_LDFLAGS=\$(inherited) -Wl,-alias_list,$1")
     fi
 
+    # Husk needs ANGLE's GLES/EGL-on-Metal path, not WebKit's optional WebGPU backend.
+    # WebKit defaults ENABLE_WEBGL_WEBGPU=YES and links WebGPU.framework, which
+    # is absent from the Xcode 16.4 / iOS 18.5 SDK used by the hosted runner.
     env -i PATH="$PATH" HOME="$HOME" xcodebuild archive \
         -archivePath "ANGLE" -scheme "ANGLE" \
         -sdk iphoneos -arch arm64 -configuration Release \
         WEBCORE_LIBRARY_DIR="/usr/local/lib" NORMAL_UMBRELLA_FRAMEWORKS_DIR="" \
         CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+        ENABLE_WEBGL_WEBGPU=NO \
         WK_AVAILABILITY_OVERLAY_FLAGS="" WK_AVAILABILITY_OVERLAY_SWIFT_FLAGS="" \
         IPHONEOS_DEPLOYMENT_TARGET="15.5" \
         OTHER_CFLAGS='$(inherited) -Wno-unguarded-availability-new' \
-        OTHER_CPLUSPLUSFLAGS='$(inherited) -Wno-unguarded-availability-new' \
+        OTHER_CPLUSPLUSFLAGS='$(inherited) -Wno-unguarded-availability-new -Wno-error=thread-safety-attributes -Wno-error=thread-safety-analysis' \
         ${ldflags[@]+"${ldflags[@]}"} \
         > "$LOG" 2>&1 \
       || { echo "ANGLE build failed; last errors:" >&2
@@ -90,6 +94,7 @@ angle_build () {
 # points through eglGetProcAddress, so EGL is the only surface that must be
 # reachable by its standard name.
 echo "==> building ANGLE for iOS arm64, pass 1 (log: $LOG)"
+echo "    ENABLE_WEBGL_WEBGPU=NO (EGL/GLES + Metal only; no WebGPU.framework dependency)"
 angle_build ""
 
 echo "==> generating EGL symbol aliases"

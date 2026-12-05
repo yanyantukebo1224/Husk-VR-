@@ -48,6 +48,8 @@ targets:
       - path: ../translation-layer-next
         excludes:
           - "husk-tl-unity-app.h"
+      # Native C sensor/runtime foundation for HuskXR.
+      - path: ../vr-runtime
       # The messages the app and its JIT helper exchange.
       - path: HuskJITHelper/HuskJITMessages.swift
       # The download Live Activity's attributes, shared with the widget that draws it.

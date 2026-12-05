@@ -28,6 +28,10 @@ struct SettingsTab: View {
                     row(JITLessSettings(), "bolt.slash.fill", .mint, "Play without JIT", "No debugger")
                 }
 
+                Section("XR") {
+                    row(HuskVRHubView(), "viewfinder", .purple, "Husk VR", "Experimental 6DoF and hand tracking")
+                }
+
                 Section("General") {
                     row(DiscoverView(), "sparkle.magnifyingglass", .mint, "Discover", "Find apps in F-Droid and other repositories")
                     row(LibrarySettings(), "square.grid.2x2.fill", .blue, "Library", "Your apps and their icons")

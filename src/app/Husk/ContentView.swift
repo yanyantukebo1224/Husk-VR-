@@ -12,6 +12,7 @@ struct ContentView: View {
     @StateObject private var runner = QemuRunner.shared
     @StateObject private var bridge = HuskBridgeFS.shared
     @ObservedObject private var host = AndroidHost.shared
+    @ObservedObject private var xrPresentation = HuskXRPresentation.shared
 
     @State private var started = false
     /// Asking before full Android starts: it is the experimental part of Husk
@@ -70,18 +71,20 @@ struct ContentView: View {
             .opacity(showGuestScreen && started && runner.isRunning ? 0 : 1)
 
             // Christmas: snow over the tabs (never over Android or an app's window, which come after it)
-            if holiday && Holiday.inSeason && !(showGuestScreen && started && runner.isRunning) {
+            if holiday && Holiday.inSeason && !xrPresentation.isImmersive && !(showGuestScreen && started && runner.isRunning) {
                 Snowfall().ignoresSafeArea()
             }
 
             // Multitasking: an app in a window over everything else in Husk (AppWindows.swift).
-            AppWindowLayer()
-                .ignoresSafeArea(.keyboard)
+            if !xrPresentation.isImmersive {
+                AppWindowLayer()
+                    .ignoresSafeArea(.keyboard)
+            }
 
             // Outcomes, over whichever tab is showing. Above the tab bar rather
             // than over it: a message that covers the way out of the screen it
             // appears on is a message in the way.
-            if let toast = host.toast {
+            if let toast = host.toast, !xrPresentation.isImmersive {
                 VStack {
                     Spacer()
                     ToastView(toast: toast) { host.toast = nil }
@@ -99,7 +102,7 @@ struct ContentView: View {
 
             if started && runner.isRunning {
                 GuestScreenView(showLogs: $showLogs,
-                                chromeHidden: false,
+                                chromeHidden: xrPresentation.isImmersive,
                                 onBack: { showGuestScreen = false })
                     .opacity(showGuestScreen ? 1 : 0)
                     .allowsHitTesting(showGuestScreen)

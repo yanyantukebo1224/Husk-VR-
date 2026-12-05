@@ -1,0 +1,126 @@
+name: HuskXR bridge tests
+
+on:
+  push:
+    branches:
+      - main
+      - feat/native-openxr-vr-foundation
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  c-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile C bridge tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pthread \
+            src/vr-runtime/husk_xr_runtime.c \
+            tests/husk_xr_runtime_test.c \
+            -o /tmp/husk_xr_runtime_test
+      - name: Run C bridge tests
+        run: /tmp/husk_xr_runtime_test
+      - name: Compile OpenXR dispatch tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pthread \
+            -Isrc/translation-layer-next \
+            src/vr-runtime/husk_xr_runtime.c \
+            src/translation-layer-next/husk-openxr.c \
+            src/translation-layer-next/husk-openxr-gles.c \
+            tests/husk_openxr_runtime_test.c \
+            -lm -o /tmp/husk_openxr_runtime_test
+      - name: Run OpenXR dispatch tests
+        run: /tmp/husk_openxr_runtime_test
+
+  swift-syntax:
+    # The Linux C job cannot parse the iOS Swift host. This lightweight macOS
+    # check catches Swift syntax regressions without pretending to type-check
+    # the complete app or link its external QEMU/ANGLE artifacts.
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Xcode and Swift toolchain
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          python3 - <<'PY'
+          import re, subprocess
+          version = subprocess.check_output(["xcrun", "swiftc", "--version"], text=True)
+          match = re.search(r"Apple Swift version (\d+)\.(\d+)", version)
+          if not match or tuple(map(int, match.groups())) < (6, 4):
+              raise SystemExit("StikJIT.xcframework requires Swift 6.4 or newer")
+          PY
+      - name: Parse HuskXR Swift sources
+        run: |
+          xcrun swiftc -frontend -parse \
+            src/app/Husk/HuskVRTracking.swift \
+            src/app/Husk/HuskGamepad.swift
+
+  ios-ipa:
+    # On pull requests, run the full build so PR events are not silently skipped
+    # (pull_request payloads do not provide github.event.head_commit). On direct
+    # pushes, keep the explicit [build-ipa] opt-in to avoid expensive builds.
+    if: github.event_name == 'pull_request' || contains(github.event.head_commit.message, '[build-ipa]')
+    # StikJIT 1.9.0's checked-in XCFramework module interface was emitted by
+    # Swift 6.4. macos-15/Xcode 16.4 ships Swift 6.1.2 and cannot import it.
+    # The xcode-27 runner supplies Swift 6.4 and Xcode 27.1+, as recommended
+    # by StikJIT's upstream release build instructions.
+    # The resulting IPA is sideloadable and intentionally omits only the
+    # optional PS4 module, whose separate source trees are not in this repo.
+    runs-on: xcode-27
+    # [build-ipa] Explicit full-build request for the current VR runtime.
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Xcode and Swift toolchain
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          python3 - <<'PY'
+          import re, subprocess
+          version = subprocess.check_output(["xcrun", "swiftc", "--version"], text=True)
+          match = re.search(r"Apple Swift version (\d+)\.(\d+)", version)
+          if not match or tuple(map(int, match.groups())) < (6, 4):
+              raise SystemExit("StikJIT.xcframework requires Swift 6.4 or newer")
+          PY
+      - name: Install build tools
+        run: brew install meson ninja pkg-config xcodegen qemu cmake autoconf automake libtool gettext
+      - name: Install iOS Rust target
+        run: rustup target add aarch64-apple-ios
+      - name: Exclude optional PS4 layer for this VR-focused IPA
+        # The PS4 layer depends on two separate local source trees that are not
+        # part of this repository. QuestCraft/OpenXR does not use that module.
+        # Keep the build honest: omit only that optional embedded framework and
+        # its package validation, rather than shipping a fake placeholder dylib.
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          project = Path("src/app/project.yml")
+          spec = project.read_text()
+          dependency = """      - framework: ../../build/ios-arm64/lib/libhuskps4.dylib
+                  embed: true
+                  codeSign: true
+                  link: false
+          """
+          if dependency not in spec:
+              raise SystemExit("PS4 dependency block not found; refusing an ambiguous build")
+          project.write_text(spec.replace(dependency, "", 1))
+          package = Path("scripts/package_ipa.sh")
+          script = package.read_text()
+          old = "for lib in libqemu-aarch64-softmmu.dylib libANGLE-shared.dylib libhuskps4.dylib; do"
+          new = "for lib in libqemu-aarch64-softmmu.dylib libANGLE-shared.dylib; do"
+          if old not in script:
+              raise SystemExit("PS4 package validation block not found; refusing an ambiguous build")
+          package.write_text(script.replace(old, new, 1))
+          PY
+      - name: Build and package Husk IPA
+        run: ./scripts/ci_build.sh "$RUNNER_TEMP/Husk.ipa"
+      - name: Upload Husk IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Husk-iOS-IPA
+          path: ${{ runner.temp }}/Husk.ipa
+          if-no-files-found: error
+          retention-days: 7
