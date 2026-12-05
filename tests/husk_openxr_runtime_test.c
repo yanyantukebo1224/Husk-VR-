@@ -622,6 +622,7 @@ int main(void)
     assert(destroy_action(select_action)==XR_SUCCESS);
     assert(destroy_action(move_action)==XR_SUCCESS);
     assert(destroy_action(pose_action)==XR_SUCCESS);
+    assert(destroy_action(pinch_action)==XR_SUCCESS);
     assert(destroy_action_set(action_set)==XR_SUCCESS);
 
     assert(gipa(instance, "xrDefinitelyNotSupported", &(PFN_xrVoidFunction){0}) ==
