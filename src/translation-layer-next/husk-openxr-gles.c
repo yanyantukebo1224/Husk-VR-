@@ -93,6 +93,7 @@ struct HuskXrGlesAction {
     XrPath subaction_paths[4];
     uint32_t subaction_count;
     XrPath bindings[16];
+    XrPath binding_profiles[16];
     uint32_t binding_count;
 };
 struct HuskXrGlesActionSet {
@@ -446,8 +447,11 @@ static XrResult XRAPI_CALL glesSuggestInteractionProfileBindings(XrInstance inst
         if (!valid_action(info->suggestedBindings[i].action, &action) ||
             action->set->instance != instance) return XR_ERROR_HANDLE_INVALID;
         if (!path_text(info->suggestedBindings[i].binding)) return XR_ERROR_PATH_INVALID;
-        if (action->binding_count < 16)
-            action->bindings[action->binding_count++] = info->suggestedBindings[i].binding;
+        if (action->binding_count < 16) {
+            uint32_t index = action->binding_count++;
+            action->bindings[index] = info->suggestedBindings[i].binding;
+            action->binding_profiles[index] = info->interactionProfile;
+        }
     }
     return XR_SUCCESS;
 }
@@ -590,13 +594,24 @@ static HuskXRTrackingSnapshot action_snapshot(void)
 }
 static const char *action_binding(HuskXrGlesAction *action, int hand)
 {
+    HuskXRTrackingSnapshot snapshot = action_snapshot();
+    uint32_t slot = (hand == 1 && snapshot.controllers[1].connected) ? 1u : 0u;
+    bool controller_available = snapshot.controllers[slot].connected != 0;
+    bool use_hand_profile = !controller_available && snapshot.hand_active[hand] &&
+        husk_xr_gles_hand_interaction_enabled(action->set->instance);
+    const char *desired_profile = use_hand_profile
+        ? "/interaction_profiles/ext/hand_interaction_ext"
+        : "/interaction_profiles/khr/simple_controller";
     const char *fallback = NULL;
     for (size_t i = 0; i < action->binding_count; ++i) {
         const char *path = path_text(action->bindings[i]);
         if (!path) continue;
+        bool matches_hand = (hand == 0 && strstr(path, "/user/hand/left/")) ||
+                            (hand == 1 && strstr(path, "/user/hand/right/"));
+        if (!matches_hand) continue;
         if (!fallback) fallback = path;
-        if (hand == 0 && strstr(path, "/user/hand/left/")) return path;
-        if (hand == 1 && strstr(path, "/user/hand/right/")) return path;
+        const char *profile = path_text(action->binding_profiles[i]);
+        if (profile && strcmp(profile, desired_profile) == 0) return path;
     }
     return fallback;
 }
