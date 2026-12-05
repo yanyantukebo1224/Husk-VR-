@@ -35,6 +35,10 @@
 #define HUSK_XR_GLES_SPACE_MAGIC UINT64_C(0x4855534b53504143)
 #define HUSK_XR_GLES_HAND_MAGIC UINT64_C(0x4855534b48414e44)
 #define HUSK_XR_GLES_MAX_HAND_TRACKERS 2
+#define HUSK_XR_GLES_MAX_ACTION_SETS 8
+#define HUSK_XR_GLES_MAX_PATHS 256
+#define HUSK_XR_GLES_ACTION_MAGIC UINT64_C(0x4855534b4143544e)
+#define HUSK_XR_GLES_ACTION_SET_MAGIC UINT64_C(0x4855534b41534554)
 #define HUSK_XR_FRAME_PERIOD_NS UINT64_C(16666667)
 
 typedef unsigned int HGLenum;
@@ -77,11 +81,39 @@ typedef struct HuskXrGlesSwapchain {
     bool images_created, acquired, waited, has_released;
 } HuskXrGlesSwapchain;
 
+typedef struct HuskXrGlesActionSet HuskXrGlesActionSet;
+typedef struct HuskXrGlesAction HuskXrGlesAction;
+struct HuskXrGlesAction {
+    uint64_t magic;
+    HuskXrGlesActionSet *set;
+    char name[XR_MAX_ACTION_NAME_SIZE];
+    XrActionType type;
+    XrPath subaction_paths[4];
+    uint32_t subaction_count;
+    XrPath bindings[16];
+    uint32_t binding_count;
+};
+struct HuskXrGlesActionSet {
+    uint64_t magic;
+    XrInstance instance;
+    char name[XR_MAX_ACTION_SET_NAME_SIZE];
+    uint32_t priority;
+    bool attached;
+    HuskXrGlesAction *actions[32];
+    size_t action_count;
+};
+typedef struct {
+    XrPath path;
+    char text[XR_MAX_PATH_LENGTH];
+} HuskXrPathEntry;
+
 typedef struct HuskXrGlesSpace {
     uint64_t magic;
     struct HuskXrGlesSession *session;
     XrReferenceSpaceType type;
     XrPosef offset;
+    HuskXrGlesAction *action;
+    XrPath action_subaction_path;
 } HuskXrGlesSpace;
 
 typedef struct HuskXrGlesHandTracker {
@@ -105,11 +137,18 @@ typedef struct HuskXrGlesSession {
     size_t space_count;
     HuskXrGlesHandTracker *hand_trackers[HUSK_XR_GLES_MAX_HAND_TRACKERS];
     size_t hand_tracker_count;
+    HuskXrGlesActionSet *action_sets[HUSK_XR_GLES_MAX_ACTION_SETS];
+    size_t action_set_count;
+    bool action_sets_attached, actions_synced;
 } HuskXrGlesSession;
 
 static pthread_mutex_t g_gles_lock = PTHREAD_MUTEX_INITIALIZER;
 static XrInstance g_enabled_instance;
 static XrInstance g_hand_tracking_instance;
+static HuskXrGlesActionSet *g_action_sets[HUSK_XR_GLES_MAX_ACTION_SETS];
+static size_t g_action_set_count;
+static HuskXrPathEntry g_paths[HUSK_XR_GLES_MAX_PATHS];
+static size_t g_path_count;
 static HuskXrGlesSession *g_session;
 
 typedef struct {
@@ -248,6 +287,338 @@ static uint64_t monotonic_ns(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
+
+
+static bool valid_action_set(XrActionSet handle, HuskXrGlesActionSet **out)
+{
+    if (!handle) return false;
+    HuskXrGlesActionSet *set = (HuskXrGlesActionSet *)handle;
+    if (set->magic != HUSK_XR_GLES_ACTION_SET_MAGIC) return false;
+    if (out) *out = set;
+    return true;
+}
+static bool valid_action(XrAction handle, HuskXrGlesAction **out)
+{
+    if (!handle) return false;
+    HuskXrGlesAction *action = (HuskXrGlesAction *)handle;
+    if (action->magic != HUSK_XR_GLES_ACTION_MAGIC || !action->set ||
+        action->set->magic != HUSK_XR_GLES_ACTION_SET_MAGIC) return false;
+    if (out) *out = action;
+    return true;
+}
+static XrPath path_hash(const char *text)
+{
+    uint64_t hash = UINT64_C(1469598103934665603);
+    for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+        hash ^= *p; hash *= UINT64_C(1099511628211);
+    }
+    return hash ? hash : 1;
+}
+static const char *path_text(XrPath path)
+{
+    for (size_t i = 0; i < g_path_count; ++i)
+        if (g_paths[i].path == path) return g_paths[i].text;
+    return NULL;
+}
+static XrResult XRAPI_CALL glesStringToPath(XrInstance instance, const char *text, XrPath *out)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!text || !out || text[0] != '/' || strlen(text) >= XR_MAX_PATH_LENGTH)
+        return XR_ERROR_PATH_FORMAT_INVALID;
+    XrPath path = path_hash(text);
+    for (size_t i = 0; i < g_path_count; ++i) {
+        if (g_paths[i].path == path) {
+            if (strcmp(g_paths[i].text, text) != 0) return XR_ERROR_RUNTIME_FAILURE;
+            *out = path; return XR_SUCCESS;
+        }
+    }
+    if (g_path_count >= HUSK_XR_GLES_MAX_PATHS) return XR_ERROR_LIMIT_REACHED;
+    g_paths[g_path_count].path = path;
+    snprintf(g_paths[g_path_count].text, sizeof(g_paths[g_path_count].text), "%s", text);
+    ++g_path_count;
+    *out = path;
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesPathToString(XrInstance instance, XrPath path,
+    uint32_t capacity, uint32_t *count, char *buffer)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    const char *text = path_text(path);
+    if (!text) return XR_ERROR_PATH_INVALID;
+    uint32_t required = (uint32_t)strlen(text) + 1;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    *count = required;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < required) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!buffer) return XR_ERROR_VALIDATION_FAILURE;
+    memcpy(buffer, text, required);
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesCreateActionSet(XrInstance instance,
+    const XrActionSetCreateInfo *info, XrActionSet *out)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_ACTION_SET_CREATE_INFO || !out ||
+        !info->actionSetName[0]) return XR_ERROR_VALIDATION_FAILURE;
+    if (g_action_set_count >= HUSK_XR_GLES_MAX_ACTION_SETS) return XR_ERROR_LIMIT_REACHED;
+    for (size_t i = 0; i < g_action_set_count; ++i)
+        if (strcmp(g_action_sets[i]->name, info->actionSetName) == 0 &&
+            g_action_sets[i]->instance == instance) return XR_ERROR_NAME_DUPLICATED;
+    HuskXrGlesActionSet *set = calloc(1, sizeof(*set));
+    if (!set) return XR_ERROR_OUT_OF_MEMORY;
+    set->magic = HUSK_XR_GLES_ACTION_SET_MAGIC;
+    set->instance = instance;
+    set->priority = info->priority;
+    snprintf(set->name, sizeof(set->name), "%s", info->actionSetName);
+    g_action_sets[g_action_set_count++] = set;
+    *out = (XrActionSet)set;
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesDestroyActionSet(XrActionSet handle)
+{
+    HuskXrGlesActionSet *set = NULL;
+    if (!valid_action_set(handle, &set)) return XR_ERROR_HANDLE_INVALID;
+    if (set->attached || set->action_count) return XR_ERROR_CALL_ORDER_INVALID;
+    for (size_t i = 0; i < g_action_set_count; ++i) if (g_action_sets[i] == set) {
+        for (size_t j = i + 1; j < g_action_set_count; ++j) g_action_sets[j - 1] = g_action_sets[j];
+        g_action_sets[--g_action_set_count] = NULL; break;
+    }
+    set->magic = 0; free(set); return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesCreateAction(XrActionSet handle,
+    const XrActionCreateInfo *info, XrAction *out)
+{
+    HuskXrGlesActionSet *set = NULL;
+    if (!valid_action_set(handle, &set)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_ACTION_CREATE_INFO || !out ||
+        !info->actionName[0] || (info->countSubactionPaths && !info->subactionPaths))
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (set->attached) return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
+    if (info->actionType < XR_ACTION_TYPE_BOOLEAN_INPUT ||
+        (info->actionType > XR_ACTION_TYPE_POSE_INPUT &&
+         info->actionType != XR_ACTION_TYPE_VIBRATION_OUTPUT))
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (info->countSubactionPaths > 4 || set->action_count >= 32) return XR_ERROR_LIMIT_REACHED;
+    for (size_t i = 0; i < set->action_count; ++i)
+        if (strcmp(set->actions[i]->name, info->actionName) == 0) return XR_ERROR_NAME_DUPLICATED;
+    HuskXrGlesAction *action = calloc(1, sizeof(*action));
+    if (!action) return XR_ERROR_OUT_OF_MEMORY;
+    action->magic = HUSK_XR_GLES_ACTION_MAGIC;
+    action->set = set; action->type = info->actionType;
+    snprintf(action->name, sizeof(action->name), "%s", info->actionName);
+    action->subaction_count = info->countSubactionPaths;
+    for (uint32_t i = 0; i < info->countSubactionPaths; ++i) {
+        if (!path_text(info->subactionPaths[i])) { free(action); return XR_ERROR_PATH_INVALID; }
+        action->subaction_paths[i] = info->subactionPaths[i];
+    }
+    set->actions[set->action_count++] = action;
+    *out = (XrAction)action;
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesDestroyAction(XrAction handle)
+{
+    HuskXrGlesAction *action = NULL;
+    if (!valid_action(handle, &action)) return XR_ERROR_HANDLE_INVALID;
+    if (action->set->attached) return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
+    HuskXrGlesActionSet *set = action->set;
+    for (size_t i = 0; i < set->action_count; ++i) if (set->actions[i] == action) {
+        for (size_t j = i + 1; j < set->action_count; ++j) set->actions[j - 1] = set->actions[j];
+        set->actions[--set->action_count] = NULL; break;
+    }
+    action->magic = 0; free(action); return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesSuggestInteractionProfileBindings(XrInstance instance,
+    const XrInteractionProfileSuggestedBinding *info)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING ||
+        !info->interactionProfile || (info->countSuggestedBindings && !info->suggestedBindings))
+        return XR_ERROR_VALIDATION_FAILURE;
+    for (uint32_t i = 0; i < info->countSuggestedBindings; ++i) {
+        HuskXrGlesAction *action = NULL;
+        if (!valid_action(info->suggestedBindings[i].action, &action) ||
+            action->set->instance != instance) return XR_ERROR_HANDLE_INVALID;
+        if (!path_text(info->suggestedBindings[i].binding)) return XR_ERROR_PATH_INVALID;
+        if (action->binding_count < 16)
+            action->bindings[action->binding_count++] = info->suggestedBindings[i].binding;
+    }
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesAttachSessionActionSets(XrSession session,
+    const XrSessionActionSetsAttachInfo *info)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO ||
+        !info->countActionSets || !info->actionSets) return XR_ERROR_VALIDATION_FAILURE;
+    if (g_session->action_sets_attached || g_session->running) return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
+    if (info->countActionSets > HUSK_XR_GLES_MAX_ACTION_SETS) return XR_ERROR_LIMIT_REACHED;
+    for (uint32_t i = 0; i < info->countActionSets; ++i) {
+        HuskXrGlesActionSet *set = NULL;
+        if (!valid_action_set(info->actionSets[i], &set) || set->instance != g_session->instance)
+            return XR_ERROR_HANDLE_INVALID;
+        for (uint32_t j = 0; j < i; ++j)
+            if (info->actionSets[j] == info->actionSets[i]) return XR_ERROR_VALIDATION_FAILURE;
+        if (set->attached) return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
+    }
+    for (uint32_t i = 0; i < info->countActionSets; ++i) {
+        HuskXrGlesActionSet *set = (HuskXrGlesActionSet *)info->actionSets[i];
+        set->attached = true;
+        g_session->action_sets[i] = set;
+    }
+    g_session->action_set_count = info->countActionSets;
+    g_session->action_sets_attached = true;
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesSyncActions(XrSession session, const XrActionsSyncInfo *info)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_ACTIONS_SYNC_INFO ||
+        (info->countActiveActionSets && !info->activeActionSets))
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (!g_session->action_sets_attached) return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+    for (uint32_t i = 0; i < info->countActiveActionSets; ++i) {
+        HuskXrGlesActionSet *set = NULL;
+        if (!valid_action_set(info->activeActionSets[i].actionSet, &set) || !set->attached)
+            return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+    }
+    g_session->actions_synced = true;
+    return XR_SUCCESS;
+}
+static HuskXrGlesAction *action_from_get_info(XrSession session,
+    const XrActionStateGetInfo *info, XrResult *result)
+{
+    if (!valid_session(session)) { *result = XR_ERROR_HANDLE_INVALID; return NULL; }
+    if (!info || info->type != XR_TYPE_ACTION_STATE_GET_INFO) {
+        *result = XR_ERROR_VALIDATION_FAILURE; return NULL;
+    }
+    HuskXrGlesAction *action = NULL;
+    if (!valid_action(info->action, &action)) { *result = XR_ERROR_HANDLE_INVALID; return NULL; }
+    if (!action->set->attached) { *result = XR_ERROR_ACTIONSET_NOT_ATTACHED; return NULL; }
+    if (info->subactionPath && action->subaction_count) {
+        bool found = false;
+        for (uint32_t i = 0; i < action->subaction_count; ++i)
+            if (action->subaction_paths[i] == info->subactionPath) found = true;
+        if (!found) { *result = XR_ERROR_PATH_UNSUPPORTED; return NULL; }
+    }
+    if (!g_session->actions_synced) { *result = XR_ERROR_CALL_ORDER_INVALID; return NULL; }
+    *result = XR_SUCCESS; return action;
+}
+static int action_hand_index(HuskXrGlesAction *action, XrPath subaction)
+{
+    const char *path = path_text(subaction);
+    if (!path && action->subaction_count) path = path_text(action->subaction_paths[0]);
+    if (path && strstr(path, "/right")) return 1;
+    return 0;
+}
+static HuskXRTrackingSnapshot action_snapshot(void)
+{
+    HuskXRTrackingSnapshot snapshot; memset(&snapshot, 0, sizeof(snapshot));
+    (void)husk_xr_tracking_copy(&snapshot); return snapshot;
+}
+static const char *action_binding(HuskXrGlesAction *action)
+{
+    return action->binding_count ? path_text(action->bindings[0]) : NULL;
+}
+static uint32_t action_controller_slot(int hand, HuskXRTrackingSnapshot *snapshot)
+{
+    if (hand == 1 && snapshot->controllers[1].connected) return 1;
+    return 0;
+}
+static bool action_button_value(HuskXrGlesAction *action, int hand,
+    HuskXRTrackingSnapshot *snapshot, bool *active)
+{
+    const char *binding = action_binding(action);
+    *active = false;
+    if (binding && (strstr(binding, "/select/click") || strstr(binding, "/pinch"))) {
+        HuskXRHandGesture *gesture = &snapshot->gestures[hand];
+        *active = gesture->valid != 0 && snapshot->hand_active[hand] != 0;
+        return *active && gesture->pinch_active;
+    }
+    uint32_t slot = action_controller_slot(hand, snapshot);
+    HuskXRControllerState *pad = &snapshot->controllers[slot];
+    if (!pad->connected) return false;
+    *active = true;
+    if (!binding) return (pad->buttons & (1u << 0)) != 0;
+    if (strstr(binding, "/a/click")) return (pad->buttons & (1u << 0)) != 0;
+    if (strstr(binding, "/b/click")) return (pad->buttons & (1u << 1)) != 0;
+    if (strstr(binding, "/x/click")) return (pad->buttons & (1u << 2)) != 0;
+    if (strstr(binding, "/y/click")) return (pad->buttons & (1u << 3)) != 0;
+    if (strstr(binding, "/squeeze/click")) return (pad->buttons & (1u << (hand ? 5 : 4))) != 0;
+    if (strstr(binding, "/menu/click")) return (pad->buttons & (1u << 8)) != 0;
+    if (strstr(binding, "/thumbstick/click")) return (pad->buttons & (1u << (hand ? 7 : 6))) != 0;
+    return false;
+}
+static XrResult XRAPI_CALL glesGetActionStateBoolean(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStateBoolean *state)
+{
+    if (!state || state->type != XR_TYPE_ACTION_STATE_BOOLEAN) return XR_ERROR_VALIDATION_FAILURE;
+    XrResult result; HuskXrGlesAction *action = action_from_get_info(session, info, &result);
+    if (!action) return result;
+    if (action->type != XR_ACTION_TYPE_BOOLEAN_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    HuskXRTrackingSnapshot snapshot = action_snapshot();
+    int hand = action_hand_index(action, info->subactionPath);
+    bool active = false, value = action_button_value(action, hand, &snapshot, &active);
+    state->currentState = value ? XR_TRUE : XR_FALSE;
+    state->changedSinceLastSync = XR_FALSE; state->lastChangeTime = (XrTime)monotonic_ns();
+    state->isActive = active ? XR_TRUE : XR_FALSE; return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesGetActionStateFloat(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStateFloat *state)
+{
+    if (!state || state->type != XR_TYPE_ACTION_STATE_FLOAT) return XR_ERROR_VALIDATION_FAILURE;
+    XrResult result; HuskXrGlesAction *action = action_from_get_info(session, info, &result);
+    if (!action) return result;
+    if (action->type != XR_ACTION_TYPE_FLOAT_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    HuskXRTrackingSnapshot snapshot = action_snapshot();
+    int hand = action_hand_index(action, info->subactionPath);
+    const char *binding = action_binding(action);
+    bool active = false; float value = 0;
+    if (binding && (strstr(binding, "/select") || strstr(binding, "/pinch"))) {
+        active = snapshot.gestures[hand].valid && snapshot.hand_active[hand];
+        value = snapshot.gestures[hand].pinch_strength;
+    } else {
+        uint32_t slot = action_controller_slot(hand, &snapshot);
+        HuskXRControllerState *pad = &snapshot.controllers[slot];
+        active = pad->connected != 0;
+        if (active) value = pad->triggers[hand ? 1 : 0];
+    }
+    state->currentState = value; state->changedSinceLastSync = XR_FALSE;
+    state->lastChangeTime = (XrTime)monotonic_ns(); state->isActive = active ? XR_TRUE : XR_FALSE;
+    return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesGetActionStateVector2f(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStateVector2f *state)
+{
+    if (!state || state->type != XR_TYPE_ACTION_STATE_VECTOR2F) return XR_ERROR_VALIDATION_FAILURE;
+    XrResult result; HuskXrGlesAction *action = action_from_get_info(session, info, &result);
+    if (!action) return result;
+    if (action->type != XR_ACTION_TYPE_VECTOR2F_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    HuskXRTrackingSnapshot snapshot = action_snapshot();
+    int hand = action_hand_index(action, info->subactionPath);
+    uint32_t slot = action_controller_slot(hand, &snapshot);
+    HuskXRControllerState *pad = &snapshot.controllers[slot];
+    const char *binding = action_binding(action);
+    float x = 0, y = 0;
+    if (pad->connected) {
+        if (binding && strstr(binding, "/right")) { x = pad->right_stick[0]; y = pad->right_stick[1]; }
+        else { x = pad->left_stick[0]; y = pad->left_stick[1]; }
+    }
+    state->currentState = (XrVector2f){x,y};
+    state->changedSinceLastSync = XR_FALSE; state->lastChangeTime = (XrTime)monotonic_ns();
+    state->isActive = pad->connected ? XR_TRUE : XR_FALSE; return XR_SUCCESS;
+}
+static XrResult XRAPI_CALL glesGetActionStatePose(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStatePose *state)
+{
+    if (!state || state->type != XR_TYPE_ACTION_STATE_POSE) return XR_ERROR_VALIDATION_FAILURE;
+    XrResult result; HuskXrGlesAction *action = action_from_get_info(session, info, &result);
+    if (!action) return result;
+    if (action->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    HuskXRTrackingSnapshot snapshot = action_snapshot();
+    int hand = action_hand_index(action, info->subactionPath);
+    state->isActive = snapshot.hand_active[hand] ? XR_TRUE : XR_FALSE;
+    return XR_SUCCESS;
 }
 
 static bool valid_session(XrSession handle)
@@ -1153,6 +1524,19 @@ PFN_xrVoidFunction husk_xr_gles_get_proc(const char *name)
     HUSK_GLES_PROC("xrDestroySpace", glesDestroySpace);
     HUSK_GLES_PROC("xrLocateSpace", glesLocateSpace);
     HUSK_GLES_PROC("xrGetOpenGLESGraphicsRequirementsKHR", glesGetOpenGLESGraphicsRequirementsKHR);
+    HUSK_GLES_PROC("xrStringToPath", glesStringToPath);
+    HUSK_GLES_PROC("xrPathToString", glesPathToString);
+    HUSK_GLES_PROC("xrCreateActionSet", glesCreateActionSet);
+    HUSK_GLES_PROC("xrDestroyActionSet", glesDestroyActionSet);
+    HUSK_GLES_PROC("xrCreateAction", glesCreateAction);
+    HUSK_GLES_PROC("xrDestroyAction", glesDestroyAction);
+    HUSK_GLES_PROC("xrSuggestInteractionProfileBindings", glesSuggestInteractionProfileBindings);
+    HUSK_GLES_PROC("xrAttachSessionActionSets", glesAttachSessionActionSets);
+    HUSK_GLES_PROC("xrSyncActions", glesSyncActions);
+    HUSK_GLES_PROC("xrGetActionStateBoolean", glesGetActionStateBoolean);
+    HUSK_GLES_PROC("xrGetActionStateFloat", glesGetActionStateFloat);
+    HUSK_GLES_PROC("xrGetActionStateVector2f", glesGetActionStateVector2f);
+    HUSK_GLES_PROC("xrGetActionStatePose", glesGetActionStatePose);
     HUSK_GLES_PROC("xrCreateHandTrackerEXT", glesCreateHandTrackerEXT);
     HUSK_GLES_PROC("xrDestroyHandTrackerEXT", glesDestroyHandTrackerEXT);
     HUSK_GLES_PROC("xrLocateHandJointsEXT", glesLocateHandJointsEXT);
