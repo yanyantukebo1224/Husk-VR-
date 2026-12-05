@@ -48,7 +48,7 @@ jobs:
           python3 - <<'PY'
           import re, subprocess
           version = subprocess.check_output(["xcrun", "swiftc", "--version"], text=True)
-          match = re.search(r"Apple Swift version (\\d+)\\.(\\d+)", version)
+          match = re.search(r"Apple Swift version (\d+)\.(\d+)", version)
           if not match or tuple(map(int, match.groups())) < (6, 4):
               raise SystemExit("StikJIT.xcframework requires Swift 6.4 or newer")
           PY
@@ -78,7 +78,7 @@ jobs:
           python3 - <<'PY'
           import re, subprocess
           version = subprocess.check_output(["xcrun", "swiftc", "--version"], text=True)
-          match = re.search(r"Apple Swift version (\\d+)\\.(\\d+)", version)
+          match = re.search(r"Apple Swift version (\d+)\.(\d+)", version)
           if not match or tuple(map(int, match.groups())) < (6, 4):
               raise SystemExit("StikJIT.xcframework requires Swift 6.4 or newer")
           PY
