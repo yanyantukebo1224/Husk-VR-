@@ -835,6 +835,7 @@ struct TLCocosAttemptView: View {
     @AppStorage(TranslationLayer.devInfoKey) private var devInfo = false
     @State private var stats = "starting"
     @ObservedObject private var pads = HuskGamepads.shared
+    @ObservedObject private var xrPresentation = HuskXRPresentation.shared
     @StateObject private var virtualPad = VirtualPad()
     /// Where the player has put the pad's controls in this game, and whether they are moving them now.
     @State private var padLayout = PadLayout()
@@ -844,6 +845,8 @@ struct TLCocosAttemptView: View {
     @State private var settings: TLAppSettings
     /// Nothing over the picture. Starts as the game's "Hide the interface" setting says, and three fingers tapped together flip it.
     @State private var uiHidden: Bool
+    /// Restore the user's previous clean-view choice when immersive presentation ends.
+    @State private var uiHiddenBeforeImmersive: Bool?
     /// The line saying how to get the interface back, shown for a few seconds after it goes.
     @State private var hint = false
     private var showLog: Bool { get { showLogSetting && devInfo } nonmutating set { showLogSetting = newValue } }
@@ -891,7 +894,7 @@ struct TLCocosAttemptView: View {
                     .overlay {
                         // A game whose menus answer only a controller: with none paired, one on the glass. Hiding the bar leaves
                         // it in place; only Hide pad takes it away.
-                        if padOffered, settings.padShown, model.state == Int32(HUSK_UNITY_RUNNING) {
+                        if !xrPresentation.isImmersive, padOffered, settings.padShown, model.state == Int32(HUSK_UNITY_RUNNING) {
                             VirtualPadView(pad: virtualPad, opacity: settings.padOpacity, haptics: settings.haptics,
                                            layout: padLayout, editing: editingPad, selected: $padSelected,
                                            onChange: { padLayout = $0; padLayout.save(app.id) })
@@ -915,7 +918,7 @@ struct TLCocosAttemptView: View {
                     }
                 }
             }
-            if hint {
+            if hint && !xrPresentation.isImmersive {
                 VStack {
                     Spacer()
                     Text("Tap with three fingers to show the interface")
@@ -935,8 +938,14 @@ struct TLCocosAttemptView: View {
         .huskDefersSystemGestures(on: .all)
         .onAppear {
             HuskOrientation.set(portrait ? .portrait : .landscape)
-            UIApplication.shared.isIdleTimerDisabled = settings.keepAwake
-            if uiHidden { showHint() }
+            if xrPresentation.isImmersive {
+                uiHiddenBeforeImmersive = uiHidden
+                uiHidden = true
+                hint = false
+            } else {
+                UIApplication.shared.isIdleTimerDisabled = settings.keepAwake
+                if uiHidden { showHint() }
+            }
             CrashReport.gameStarted(app)
             padLayout = PadLayout.load(app.id)
             model.start()
@@ -951,9 +960,29 @@ struct TLCocosAttemptView: View {
                 GameStatusStore.shared.record(app.id, st == Int32(HUSK_UNITY_FAILED) ? .failed : .crashed, diagnosis: d)
             } else if st == Int32(HUSK_UNITY_FAILED) { GameStatusStore.shared.record(app.id, .failed) }
         }
+        .onChange(of: xrPresentation.isImmersive) { immersive in
+            if immersive {
+                if uiHiddenBeforeImmersive == nil { uiHiddenBeforeImmersive = uiHidden }
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    uiHidden = true
+                    hint = false
+                    showLog = false
+                    editingPad = false
+                    padSelected = nil
+                }
+                UIApplication.shared.isIdleTimerDisabled = true
+            } else {
+                if let previous = uiHiddenBeforeImmersive {
+                    withAnimation(.easeInOut(duration: 0.15)) { uiHidden = previous }
+                    uiHiddenBeforeImmersive = nil
+                }
+                UIApplication.shared.isIdleTimerDisabled = settings.keepAwake
+            }
+        }
         .onDisappear {
             CrashReport.gameEnded()
             model.stop()
+            xrPresentation.setImmersive(false)
             UIApplication.shared.isIdleTimerDisabled = false
             HuskOrientation.set(HuskOrientation.standard)
         }
@@ -1015,7 +1044,7 @@ struct TLCocosAttemptView: View {
                 Label(pads.names.count == 1 ? pads.names[0] : "\(pads.names.count) controllers", systemImage: "gamecontroller.fill")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
             }
-            if padOffered {
+            if !xrPresentation.isImmersive, padOffered {
                 Button { settings.padShown.toggle(); settings.save(app.id); if !settings.padShown { editingPad = false } } label: {
                     Label(settings.padShown ? "Hide pad" : "Pad", systemImage: "gamecontroller").font(.system(size: 12, weight: .semibold))
                 }
@@ -1035,7 +1064,7 @@ struct TLCocosAttemptView: View {
                 .tint(.white)
                 .accessibilityHint("Shows or hides the keyboard for the app")
             }
-            if settings.showStats, model.state == Int32(HUSK_UNITY_RUNNING) {
+            if settings.showStats, model.state == Int32(HUSK_UNITY_RUNNING), !xrPresentation.isImmersive {
                 Text(stats).font(.technical(11)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
             }
             if devInfo {
@@ -1044,6 +1073,11 @@ struct TLCocosAttemptView: View {
                 }
                 .tint(.white)
             }
+            Button { xrPresentation.toggleImmersive() } label: {
+                Label(xrPresentation.isImmersive ? "Exit VR UI" : "Immersive",
+                      systemImage: "viewfinder").font(.system(size: 12, weight: .semibold))
+            }
+            .tint(.white)
             Button { toggleInterface() } label: {
                 Label("Hide", systemImage: "eye.slash").font(.system(size: 12, weight: .semibold))
             }
