@@ -93,3 +93,25 @@ const char *husk_xr_runtime_version(void);
 }
 #endif
 #endif
+
+/* Host frame coordinator. This is an internal bridge, not the OpenXR ABI. */
+typedef struct HuskXRFrameEye {
+ float position[3];
+ float orientation_xyzw[4];
+ /* left, right, up, down in radians; nominal preview values until calibrated. */
+ float fov[4];
+} HuskXRFrameEye;
+
+typedef struct HuskXRFrameState {
+ uint64_t frame_index;
+ uint64_t predicted_display_time_ns;
+ uint8_t should_render;
+ uint8_t reserved[7];
+ HuskXRFrameEye eyes[2];
+} HuskXRFrameState;
+
+bool husk_xr_frame_begin(uint64_t predicted_display_time_ns,
+                         bool should_render,
+                         HuskXRFrameState *out_frame);
+bool husk_xr_frame_end(uint64_t frame_index, bool submitted);
+void husk_xr_frame_get_stats(uint64_t *begun, uint64_t *submitted, uint64_t *dropped);
