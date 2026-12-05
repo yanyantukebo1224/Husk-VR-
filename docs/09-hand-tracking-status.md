@@ -16,10 +16,10 @@
 
 This is a monocular camera + Vision hand-pose implementation, not a sensor-measured 3D skeleton.
 
-- Vision supplies 2D landmarks. The current host projects them into ARKit world space using one hand-level depth estimated from apparent palm width (75 mm reference, clamped to 0.25–1.20 m). It does not measure each fingertip's independent depth.
+- Vision supplies 2D landmarks. On devices that support ARKit smoothed scene depth, each landmark samples its own registered depth-map value (accepted range 0.15–3.0 m). On devices without scene depth, including the iPhone 16e target, the host falls back to one hand-level depth estimated from apparent palm width (75 mm reference, clamped to 0.25–1.20 m).
 - The 26-joint skeleton includes inferred palm/metacarpal positions; it is not 26 independently observed joints.
 - Joint orientation follows the outgoing bone direction. Rotation around the bone axis is not observable from this method, so orientation is approximate.
-- Pinch is scale-normalized in the image plane, but the published 3D pinch midpoint still inherits the shared hand-depth estimate.
+- Pinch is scale-normalized in the image plane. On depth-capable devices the 3D midpoint uses per-landmark scene depth; on the iPhone 16e fallback it inherits the shared hand-depth estimate.
 - The 30 Hz Vision rate is a sampling target, not a guaranteed throughput or latency measurement.
 - The rear camera/world-tracking arrangement assumes the camera can see the user's hands. Device placement and lighting can prevent detection.
 - ARKit camera pose is 6DoF for the camera. It does not make the estimated hand depth independently accurate 6DoF.
@@ -27,7 +27,7 @@ This is a monocular camera + Vision hand-pose implementation, not a sensor-measu
 ## Still required before calling hand tracking complete
 
 1. **On-device camera validation:** verify left/right chirality, camera orientation/intrinsics alignment, landmark stability, and actual inference rate on the target iPhone.
-2. **Metric hand calibration:** use a supported depth source when available, or add a guided per-user scale/depth calibration and report degraded confidence when calibration is unavailable.
+2. **Metric hand calibration:** validate the scene-depth sampling path on LiDAR devices; for the iPhone 16e monocular fallback, add a guided per-user scale/depth calibration and report degraded confidence when calibration is unavailable.
 3. **Full 3D joint orientation:** add a depth-aware hand-pose source or a constrained hand kinematic solver; do not label bone-axis estimates as fully tracked rotations.
 4. **Interaction profiles:** compare QuestCraft/MCXR and HandPhysicsLab's exact action paths and binding expectations. Add the profiles and bindings those apps request rather than assuming a generic simple-controller mapping is sufficient.
 5. **Real game interaction:** verify that pinch/select and action spaces cause the expected in-game menu and object interactions. The host drag state is not a substitute for an app's world-space grab implementation.
