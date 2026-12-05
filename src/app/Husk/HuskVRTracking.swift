@@ -137,6 +137,22 @@ final class HuskVRTracking: NSObject, ObservableObject {
   return min(1.20,max(0.25,focalPixels*0.075/palmWidth))
  }
 
+ /// Clear only hand state; controller polling is independent and must survive
+ /// a camera interruption or a Vision failure.
+ private func invalidateHands(status message:String){
+  queue.sync { lastPinchActive=[false,false] }
+  husk_xr_tracking_begin_hand_frame()
+  husk_xr_tracking_publish_pinch(0,false,0,0,0,0,false)
+  husk_xr_tracking_publish_pinch(1,false,0,0,0,0,false)
+  husk_xr_drag_update(0,false,0,0,0,false)
+  husk_xr_drag_update(1,false,0,0,0,false)
+  husk_xr_tracking_set_hand_active(0,false)
+  husk_xr_tracking_set_hand_active(1,false)
+  left=false
+  right=false
+  status=message
+ }
+
  private func publish(_ point:SIMD3<Float>?,confidence:Float,hand:Int,joint:Int){
   guard let point else{
    husk_xr_tracking_publish_joint(Int32(hand),Int32(joint),0,0,0,0,false)
@@ -257,6 +273,22 @@ extension HuskVRTracking:ARSessionDelegate{
    }else{
     self?.status="ARKit tracking limited"
    }
+  }
+ }
+ nonisolated func sessionWasInterrupted(_ session:ARSession){
+  Task{@MainActor [weak self] in
+   self?.invalidateHands(status:"Camera interrupted — hand tracking paused")
+  }
+ }
+ nonisolated func sessionInterruptionEnded(_ session:ARSession){
+  Task{@MainActor [weak self] in
+   self?.status="Camera resumed — reacquiring hands"
+  }
+ }
+ nonisolated func session(_ session:ARSession,didFailWithError error:Error){
+  let message=error.localizedDescription
+  Task{@MainActor [weak self] in
+   self?.invalidateHands(status:"ARKit error: \\(message)")
   }
  }
 }
