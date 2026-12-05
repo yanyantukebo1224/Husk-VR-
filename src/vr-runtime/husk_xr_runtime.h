@@ -51,6 +51,9 @@ typedef struct HuskXRControllerState {
  float left_stick[2];
  float right_stick[2];
  float triggers[2];
+ float position[3];
+ float orientation_xyzw[4];
+ uint8_t pose_valid;
  uint8_t connected;
  uint8_t reserved[3];
 } HuskXRControllerState;
@@ -86,6 +89,7 @@ bool husk_xr_tracking_copy(HuskXRTrackingSnapshot *);
 /* GameController fallback: button/axis state only, not a spatial controller pose. */
 void husk_xr_controller_update(int,uint64_t,bool,uint32_t,float,float,float,float,float,float);
 bool husk_xr_controller_copy(int,HuskXRControllerState *);
+void husk_xr_controller_pose_update(int,uint64_t,float,float,float,float,float,float,float,bool);
 
 typedef enum HuskXRRuntimeState {
  HUSK_XR_STATE_OFF=0,
