@@ -1629,24 +1629,30 @@ static XrResult XRAPI_CALL glesLocateHandJointsEXT(
         };
         uint32_t childIndex=joint_child_index(i);
         const HuskXRJoint *child=&snapshot.hands[hand_index][childIndex];
+        bool orientationValid=false;
         if(childIndex!=i && child->valid){
             world.orientation=joint_direction_orientation(world.position,
                 (XrVector3f){child->x,child->y,child->z});
+            orientationValid=true;
         }else if(i>0 && snapshot.hands[hand_index][i-1].valid){
             const HuskXRJoint *parent=&snapshot.hands[hand_index][i-1];
             world.orientation=joint_direction_orientation(
                 (XrVector3f){parent->x,parent->y,parent->z},world.position);
+            orientationValid=true;
         }
         XrPosef relative = pose_multiply(&inverseBase, &world);
         out->pose.position = relative.position;
         out->pose.orientation = relative.orientation;
         /* Position and bone-axis orientation are estimates from Vision's
          * projected landmarks; rotation around the bone axis is unobservable. */
-        out->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT |
-                             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (baseTracked)
-            out->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT |
-                                  XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        out->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT;
+        if(orientationValid)
+            out->locationFlags |= XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (baseTracked) {
+            out->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+            if(orientationValid)
+                out->locationFlags |= XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        }
     }
     return XR_SUCCESS;
 }
