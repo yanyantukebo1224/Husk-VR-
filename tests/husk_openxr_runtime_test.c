@@ -7,6 +7,9 @@
 #include <string.h>
 
 void husk_xr_openxr_install(void);
+XrResult XRAPI_CALL xrNegotiateLoaderRuntimeInterface(
+    const XrNegotiateLoaderInfo *loaderInfo,
+    XrNegotiateRuntimeRequest *runtimeRequest);
 
 static struct { const char *name; void *fn; } hooks[32];
 static size_t hook_count;
@@ -32,6 +35,23 @@ int main(void)
 
     PFN_xrGetInstanceProcAddr gipa = (PFN_xrGetInstanceProcAddr)hook("xrGetInstanceProcAddr");
     assert(gipa != NULL);
+
+    XrNegotiateLoaderInfo loader = {0};
+    loader.structType = XR_LOADER_INTERFACE_STRUCT_LOADER_INFO;
+    loader.structVersion = XR_LOADER_INFO_STRUCT_VERSION;
+    loader.structSize = sizeof(loader);
+    loader.minInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION;
+    loader.maxInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION;
+    loader.minApiVersion = XR_API_VERSION_1_0;
+    loader.maxApiVersion = XR_API_VERSION_1_0;
+    XrNegotiateRuntimeRequest request = {0};
+    request.structType = XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST;
+    request.structVersion = XR_RUNTIME_INFO_STRUCT_VERSION;
+    request.structSize = sizeof(request);
+    assert(xrNegotiateLoaderRuntimeInterface(&loader, &request) == XR_SUCCESS);
+    assert(request.runtimeInterfaceVersion == XR_CURRENT_LOADER_RUNTIME_VERSION);
+    assert(request.runtimeApiVersion == XR_API_VERSION_1_0);
+    assert(request.getInstanceProcAddr == gipa);
 
     PFN_xrEnumerateInstanceExtensionProperties enum_ext = NULL;
     assert(gipa(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties",
