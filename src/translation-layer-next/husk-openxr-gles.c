@@ -428,9 +428,9 @@ static XrResult XRAPI_CALL glesPollEvent(XrInstance instance, XrEventDataBuffer 
 static XrResult XRAPI_CALL glesWaitFrame(XrSession session,
     const XrFrameWaitInfo *waitInfo, XrFrameState *frameState)
 {
-    (void)waitInfo;
     if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
-    if (!frameState || frameState->type != XR_TYPE_FRAME_STATE)
+    if (!waitInfo || waitInfo->type != XR_TYPE_FRAME_WAIT_INFO ||
+        !frameState || frameState->type != XR_TYPE_FRAME_STATE)
         return XR_ERROR_VALIDATION_FAILURE;
     if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
     if (g_session->frame_waited) return XR_ERROR_CALL_ORDER_INVALID;
@@ -445,8 +445,9 @@ static XrResult XRAPI_CALL glesWaitFrame(XrSession session,
 static XrResult XRAPI_CALL glesBeginFrame(XrSession session,
     const XrFrameBeginInfo *beginInfo)
 {
-    (void)beginInfo;
     if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!beginInfo || beginInfo->type != XR_TYPE_FRAME_BEGIN_INFO)
+        return XR_ERROR_VALIDATION_FAILURE;
     if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
     if (!g_session->frame_waited || g_session->frame_begun)
         return XR_ERROR_CALL_ORDER_INVALID;
@@ -467,7 +468,11 @@ static XrResult XRAPI_CALL glesLocateViews(XrSession session,
         return XR_ERROR_VALIDATION_FAILURE;
     if (locateInfo->viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
         return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
-    if (!g_session->frame_waited) return XR_ERROR_CALL_ORDER_INVALID;
+    HuskXrGlesSpace *base_space = NULL;
+    if (!valid_space(locateInfo->space, &base_space) || base_space->session != g_session)
+        return XR_ERROR_HANDLE_INVALID;
+    if (!g_session->frame_waited || !g_session->frame_begun)
+        return XR_ERROR_CALL_ORDER_INVALID;
     *count = 2;
     if (!capacity) return XR_SUCCESS;
     if (capacity < 2) return XR_ERROR_SIZE_INSUFFICIENT;
@@ -475,20 +480,30 @@ static XrResult XRAPI_CALL glesLocateViews(XrSession session,
 
     HuskXRTrackingSnapshot tracking = {0};
     bool tracked = husk_xr_tracking_copy(&tracking) && tracking.head_valid;
-    viewState->viewStateFlags = tracked
+    bool base_tracked = false;
+    XrPosef base_world = space_world_pose(base_space, &base_tracked);
+    XrPosef inverse_base = pose_inverse(&base_world);
+    viewState->viewStateFlags = (tracked && base_tracked)
         ? (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT |
            XR_VIEW_STATE_ORIENTATION_TRACKED_BIT | XR_VIEW_STATE_POSITION_TRACKED_BIT)
         : (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT);
 
     for (uint32_t eye = 0; eye < 2; ++eye) {
         if (views[eye].type != XR_TYPE_VIEW) return XR_ERROR_VALIDATION_FAILURE;
-        views[eye].pose.orientation.x = g_session->host_frame.eyes[eye].orientation_xyzw[0];
-        views[eye].pose.orientation.y = g_session->host_frame.eyes[eye].orientation_xyzw[1];
-        views[eye].pose.orientation.z = g_session->host_frame.eyes[eye].orientation_xyzw[2];
-        views[eye].pose.orientation.w = g_session->host_frame.eyes[eye].orientation_xyzw[3];
-        views[eye].pose.position.x = g_session->host_frame.eyes[eye].position[0];
-        views[eye].pose.position.y = g_session->host_frame.eyes[eye].position[1];
-        views[eye].pose.position.z = g_session->host_frame.eyes[eye].position[2];
+        XrPosef eye_world = {
+            {
+                g_session->host_frame.eyes[eye].orientation_xyzw[0],
+                g_session->host_frame.eyes[eye].orientation_xyzw[1],
+                g_session->host_frame.eyes[eye].orientation_xyzw[2],
+                g_session->host_frame.eyes[eye].orientation_xyzw[3]
+            },
+            {
+                g_session->host_frame.eyes[eye].position[0],
+                g_session->host_frame.eyes[eye].position[1],
+                g_session->host_frame.eyes[eye].position[2]
+            }
+        };
+        views[eye].pose = pose_multiply(&inverse_base, &eye_world);
         views[eye].fov.angleLeft = g_session->host_frame.eyes[eye].fov[0];
         views[eye].fov.angleRight = g_session->host_frame.eyes[eye].fov[1];
         views[eye].fov.angleUp = g_session->host_frame.eyes[eye].fov[2];
@@ -524,7 +539,6 @@ static XrResult XRAPI_CALL glesCreateSwapchain(XrSession session,
     if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
     if (!createInfo || createInfo->type != XR_TYPE_SWAPCHAIN_CREATE_INFO || !swapchain)
         return XR_ERROR_VALIDATION_FAILURE;
-    if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
     if (createInfo->width == 0 || createInfo->height == 0 ||
         createInfo->width > 2048 || createInfo->height > 2048 ||
         createInfo->arraySize == 0 || createInfo->arraySize > 2 ||
@@ -558,6 +572,7 @@ static XrResult create_swapchain_images(HuskXrGlesSwapchain *sc)
         return XR_ERROR_GRAPHICS_DEVICE_INVALID;
 
     HGLenum target = sc->array_size > 1 ? HGL_TEXTURE_2D_ARRAY : HGL_TEXTURE_2D;
+    for (int i = 0; i < 8 && G.GetError() != HGL_NO_ERROR; ++i) { }
     G.GenTextures(HUSK_XR_GLES_IMAGE_COUNT, sc->images);
     for (int i = 0; i < HUSK_XR_GLES_IMAGE_COUNT; ++i) {
         G.BindTexture(target, sc->images[i]);
@@ -737,7 +752,7 @@ static const HGLenum k_gl_caps[5] = {
 
 static bool composite_projection(const XrCompositionLayerProjection *projection)
 {
-    if (!projection || projection->viewCount < 2 || !load_gles() ||
+    if (!projection || !projection->views || projection->viewCount < 2 || !load_gles() ||
         G.eglGetCurrentContext() != g_session->egl_context || !build_compositor())
         return false;
 
