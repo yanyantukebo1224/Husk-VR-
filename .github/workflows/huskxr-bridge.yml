@@ -33,3 +33,16 @@ jobs:
             -lm -o /tmp/husk_openxr_runtime_test
       - name: Run OpenXR dispatch tests
         run: /tmp/husk_openxr_runtime_test
+
+  swift-syntax:
+    # The Linux C job cannot parse the iOS Swift host. This lightweight macOS
+    # check catches Swift syntax regressions without pretending to type-check
+    # the complete app or link its external QEMU/ANGLE artifacts.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse HuskXR Swift sources
+        run: |
+          xcrun swiftc -frontend -parse \
+            src/app/Husk/HuskVRTracking.swift \
+            src/app/Husk/HuskGamepad.swift
