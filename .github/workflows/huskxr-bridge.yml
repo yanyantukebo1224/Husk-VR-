@@ -46,3 +46,24 @@ jobs:
           xcrun swiftc -frontend -parse \
             src/app/Husk/HuskVRTracking.swift \
             src/app/Husk/HuskGamepad.swift
+
+  ios-ipa:
+    # Run the repository's full, documented macOS build pipeline. This builds
+    # QEMU, ANGLE, the iOS app and a sideloadable IPA without a signing team.
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: brew install meson ninja pkg-config xcodegen qemu cmake autoconf automake libtool gettext
+      - name: Install iOS Rust target
+        run: rustup target add aarch64-apple-ios
+      - name: Build and package Husk IPA
+        run: ./scripts/ci_build.sh "$RUNNER_TEMP/Husk.ipa"
+      - name: Upload Husk IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Husk-iOS-IPA
+          path: ${{ runner.temp }}/Husk.ipa
+          if-no-files-found: error
+          retention-days: 7
