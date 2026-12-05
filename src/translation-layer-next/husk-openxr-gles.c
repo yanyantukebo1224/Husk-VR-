@@ -265,6 +265,10 @@ static bool valid_space(XrSpace handle, HuskXrGlesSpace **out)
     return true;
 }
 
+static XrPosef pose_multiply(const XrPosef *a, const XrPosef *b);
+static XrPosef pose_inverse(const XrPosef *p);
+static XrPosef space_world_pose(const HuskXrGlesSpace *space, bool *tracked);
+
 void husk_xr_gles_set_instance_enabled(XrInstance instance, bool enabled)
 {
     pthread_mutex_lock(&g_gles_lock);
