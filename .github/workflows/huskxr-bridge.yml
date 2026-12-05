@@ -38,9 +38,20 @@ jobs:
     # The Linux C job cannot parse the iOS Swift host. This lightweight macOS
     # check catches Swift syntax regressions without pretending to type-check
     # the complete app or link its external QEMU/ANGLE artifacts.
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Xcode and Swift toolchain
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          python3 - <<'PY'
+          import re, subprocess
+          version = subprocess.check_output(["xcrun", "swiftc", "--version"], text=True)
+          match = re.search(r"Apple Swift version (\\d+)\\.(\\d+)", version)
+          if not match or tuple(map(int, match.groups())) < (6, 4):
+              raise SystemExit("StikJIT.xcframework requires Swift 6.4 or newer")
+          PY
       - name: Parse HuskXR Swift sources
         run: |
           xcrun swiftc -frontend -parse \
@@ -50,14 +61,27 @@ jobs:
   ios-ipa:
     # Only run the expensive full build for commits explicitly marked for IPA.
     if: contains(github.event.head_commit.message, '[build-ipa]')
-    # Run the repository's macOS build pipeline for the latest VR runtime
-    # sources. The resulting IPA is sideloadable and intentionally omits only
-    # the optional PS4 module, whose separate source trees are not in this repo.
-    runs-on: macos-15
+    # StikJIT 1.9.0's checked-in XCFramework module interface was emitted by
+    # Swift 6.4. macos-15/Xcode 16.4 ships Swift 6.1.2 and cannot import it.
+    # macos-26 supplies the matching Xcode 26 toolchain and current iOS SDK.
+    # The resulting IPA is sideloadable and intentionally omits only the
+    # optional PS4 module, whose separate source trees are not in this repo.
+    runs-on: macos-26
     # [build-ipa] Explicit full-build request for the current VR runtime.
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Xcode and Swift toolchain
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          python3 - <<'PY'
+          import re, subprocess
+          version = subprocess.check_output(["xcrun", "swiftc", "--version"], text=True)
+          match = re.search(r"Apple Swift version (\\d+)\\.(\\d+)", version)
+          if not match or tuple(map(int, match.groups())) < (6, 4):
+              raise SystemExit("StikJIT.xcframework requires Swift 6.4 or newer")
+          PY
       - name: Install build tools
         run: brew install meson ninja pkg-config xcodegen qemu cmake autoconf automake libtool gettext
       - name: Install iOS Rust target
