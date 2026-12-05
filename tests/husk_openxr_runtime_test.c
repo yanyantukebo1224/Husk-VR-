@@ -218,12 +218,13 @@ int main(void)
     assert(gipa(instance, "xrSuggestInteractionProfileBindings",
                 (PFN_xrVoidFunction *)&suggest_bindings) == XR_SUCCESS);
     XrPath left_path=0,right_path=0,profile_path=0,select_path=0,stick_path=0;
-    XrPath hand_profile_path=0,pinch_path=0;
+    XrPath hand_profile_path=0,pinch_path=0,trigger_path=0;
     assert(string_to_path(instance,"/user/hand/left",&left_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/user/hand/right",&right_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/interaction_profiles/khr/simple_controller",&profile_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/interaction_profiles/ext/hand_interaction_ext",&hand_profile_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/user/hand/left/input/pinch_ext/value",&pinch_path)==XR_SUCCESS);
+    assert(string_to_path(instance,"/user/hand/left/input/trigger/value",&trigger_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/user/hand/left/input/select/click",&select_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/user/hand/left/input/thumbstick",&stick_path)==XR_SUCCESS);
     XrActionSetCreateInfo action_set_info={0};
@@ -257,11 +258,11 @@ int main(void)
     action_info.actionType=XR_ACTION_TYPE_FLOAT_INPUT;
     XrAction pinch_action=XR_NULL_HANDLE;
     assert(create_action(action_set,&action_info,&pinch_action)==XR_SUCCESS);
-    XrActionSuggestedBinding suggested[2]={{select_action,select_path},{move_action,stick_path}};
+    XrActionSuggestedBinding suggested[3]={{select_action,select_path},{move_action,stick_path},{pinch_action,trigger_path}};
     XrInteractionProfileSuggestedBinding profile={0};
     profile.type=XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
     profile.interactionProfile=profile_path;
-    profile.countSuggestedBindings=2;
+    profile.countSuggestedBindings=3;
     profile.suggestedBindings=suggested;
     assert(suggest_bindings(instance,&profile)==XR_SUCCESS);
     XrActionSuggestedBinding hand_suggested[1]={{pinch_action,pinch_path}};
@@ -415,6 +416,11 @@ int main(void)
     state_info.action=pinch_action;
     XrActionStateFloat float_state={0};
     float_state.type=XR_TYPE_ACTION_STATE_FLOAT;
+    assert(get_float(session,&state_info,&float_state)==XR_SUCCESS);
+    assert(float_state.isActive==XR_TRUE && float_state.currentState==0.1f);
+    /* With the controller disconnected, the same action switches to the
+       hand-interaction profile and reads the pinch value instead. */
+    husk_xr_controller_update(0,124,false,0,0,0,0,0,0,0);
     assert(get_float(session,&state_info,&float_state)==XR_SUCCESS);
     assert(float_state.isActive==XR_TRUE && float_state.currentState==0.9f);
     state_info.action=move_action;
