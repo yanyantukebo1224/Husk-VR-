@@ -261,11 +261,11 @@ struct HuskVRHubView:View{
     }
    }
    Section("Accuracy"){
-    Text("The OpenXR bridge exposes 26 joint positions from 21 Vision landmarks. Palm/metacarpal positions and depth are estimated. Joint rotations are not currently marked valid because Vision does not measure 3D joint orientation. Pinch uses thumb/index tip distance with hysteresis. This is approximate 3D hand tracking, not calibrated metric tracking.")
+    Text("The OpenXR bridge exposes 26 joint positions from 21 Vision landmarks. Palm/metacarpal positions and depth are estimated. Bone-axis rotations are estimated from adjacent landmarks and are approximate; rotation around each bone axis remains ambiguous because Vision does not measure full 3D joint orientation. Pinch uses thumb/index tip distance with hysteresis. This is approximate 3D hand tracking, not calibrated metric tracking.")
      .font(.footnote).foregroundStyle(.secondary)
    }
    Section("QuestCraft"){
-    Text("The GLES runtime, hand-joint position extension and basic OpenXR actions are implemented. Joy-Con buttons/sticks/triggers can feed actions alongside pinch input. Controller 6DoF pose, haptics, full-screen stereo presentation, and QuestCraft/HandPhysicsLab compatibility are not yet verified.")
+    Text("The GLES runtime, hand-joint position extension and basic OpenXR actions are implemented. Joy-Con buttons/sticks/triggers can feed actions alongside pinch input. Joy-Con pose fusion uses visible-hand position plus controller motion attitude where iOS exposes it. Controller offset calibration, haptics, guest drag wiring, full-screen stereo presentation, and QuestCraft/HandPhysicsLab compatibility are not yet verified.")
      .font(.footnote).foregroundStyle(.secondary)
    }
   }
