@@ -182,11 +182,18 @@ static const int64_t k_gles_formats[] = {
     HGL_DEPTH24_STENCIL8, HGL_DEPTH_COMPONENT24
 };
 
+static bool load_egl_context_query(void)
+{
+    if (!G.eglGetCurrentContext)
+        *(void **)(&G.eglGetCurrentContext) = tl_egl_resolve("eglGetCurrentContext");
+    return G.eglGetCurrentContext != NULL;
+}
+
 static bool load_gles(void)
 {
     if (G.loaded) return true;
+    if (!load_egl_context_query()) return false;
 #define HGL_LOAD(field, name) do { *(void **)(&G.field) = tl_egl_resolve(name); if (!G.field) return false; } while (0)
-    HGL_LOAD(eglGetCurrentContext, "eglGetCurrentContext");
     HGL_LOAD(GenTextures, "glGenTextures");
     HGL_LOAD(DeleteTextures, "glDeleteTextures");
     HGL_LOAD(BindTexture, "glBindTexture");
@@ -309,7 +316,7 @@ XrResult husk_xr_gles_create_session(XrInstance instance,
             break;
         }
     }
-    if (!binding || !binding->context || !load_gles())
+    if (!binding || !binding->context || !load_egl_context_query())
         return XR_ERROR_GRAPHICS_DEVICE_INVALID;
     if (G.eglGetCurrentContext() != binding->context)
         return XR_ERROR_GRAPHICS_DEVICE_INVALID;
