@@ -749,6 +749,8 @@ static XrResult XRAPI_CALL glesDestroySession(XrSession session)
     HuskXrGlesSession *s = g_session;
     if (s->running || s->frame_waited || s->swapchain_count || s->space_count || s->hand_tracker_count)
         return XR_ERROR_CALL_ORDER_INVALID;
+    for (size_t i = 0; i < s->action_set_count; ++i)
+        s->action_sets[i]->attached = false;
     pthread_mutex_lock(&g_gles_lock);
     s->magic = 0;
     g_session = NULL;
@@ -1257,6 +1259,37 @@ static XrResult XRAPI_CALL glesEnumerateReferenceSpaces(XrSession session,
     return XR_SUCCESS;
 }
 
+static XrResult XRAPI_CALL glesCreateActionSpace(XrSession session,
+    const XrActionSpaceCreateInfo *info, XrSpace *space)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!info || info->type != XR_TYPE_ACTION_SPACE_CREATE_INFO || !space)
+        return XR_ERROR_VALIDATION_FAILURE;
+    HuskXrGlesAction *action = NULL;
+    if (!valid_action(info->action, &action)) return XR_ERROR_HANDLE_INVALID;
+    if (action->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    if (!action->set->attached || !g_session->action_sets_attached)
+        return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+    if (info->subactionPath && action->subaction_count) {
+        bool found = false;
+        for (uint32_t i = 0; i < action->subaction_count; ++i)
+            if (action->subaction_paths[i] == info->subactionPath) found = true;
+        if (!found) return XR_ERROR_PATH_UNSUPPORTED;
+    }
+    if (g_session->space_count >= HUSK_XR_GLES_MAX_SPACES) return XR_ERROR_LIMIT_REACHED;
+    HuskXrGlesSpace *sp = calloc(1, sizeof(*sp));
+    if (!sp) return XR_ERROR_OUT_OF_MEMORY;
+    sp->magic = HUSK_XR_GLES_SPACE_MAGIC;
+    sp->session = g_session;
+    sp->type = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    sp->offset = info->poseInActionSpace;
+    sp->action = action;
+    sp->action_subaction_path = info->subactionPath;
+    g_session->spaces[g_session->space_count++] = sp;
+    *space = (XrSpace)sp;
+    return XR_SUCCESS;
+}
+
 static XrResult XRAPI_CALL glesCreateReferenceSpace(XrSession session,
     const XrReferenceSpaceCreateInfo *createInfo, XrSpace *space)
 {
@@ -1342,6 +1375,16 @@ static XrPosef pose_inverse(const XrPosef *p)
 static XrPosef space_world_pose(const HuskXrGlesSpace *space, bool *tracked)
 {
     XrPosef base = { { 0, 0, 0, 1 }, { 0, 0, 0 } };
+    if (space->action) {
+        HuskXRTrackingSnapshot snapshot = action_snapshot();
+        int hand = action_hand_index(space->action, space->action_subaction_path);
+        const HuskXRJoint *palm = &snapshot.hands[hand][HUSK_XR_HAND_JOINT_PALM];
+        if (snapshot.hand_active[hand] && palm->valid) {
+            base.position = (XrVector3f){palm->x, palm->y, palm->z};
+            if (tracked) *tracked = true;
+        } else if (tracked) *tracked = false;
+        return pose_multiply(&base, &space->offset);
+    }
     if (space->type == XR_REFERENCE_SPACE_TYPE_VIEW) {
         HuskXRTrackingSnapshot snapshot = {0};
         if (husk_xr_tracking_copy(&snapshot) && snapshot.head_valid) {
@@ -1521,6 +1564,7 @@ PFN_xrVoidFunction husk_xr_gles_get_proc(const char *name)
     HUSK_GLES_PROC("xrReleaseSwapchainImage", glesReleaseSwapchainImage);
     HUSK_GLES_PROC("xrEnumerateReferenceSpaces", glesEnumerateReferenceSpaces);
     HUSK_GLES_PROC("xrCreateReferenceSpace", glesCreateReferenceSpace);
+    HUSK_GLES_PROC("xrCreateActionSpace", glesCreateActionSpace);
     HUSK_GLES_PROC("xrDestroySpace", glesDestroySpace);
     HUSK_GLES_PROC("xrLocateSpace", glesLocateSpace);
     HUSK_GLES_PROC("xrGetOpenGLESGraphicsRequirementsKHR", glesGetOpenGLESGraphicsRequirementsKHR);
