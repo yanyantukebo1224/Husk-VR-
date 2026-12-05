@@ -55,16 +55,19 @@ static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
     const char *layerName, uint32_t capacity, uint32_t *count,
     XrExtensionProperties *properties)
 {
-    static const char *extension = "XR_KHR_opengl_es_enable";
+    static const char *const extensions[] = { "XR_KHR_opengl_es_enable", XR_EXT_HAND_TRACKING_EXTENSION_NAME };
     if (!count) return XR_ERROR_VALIDATION_FAILURE;
     if (layerName && layerName[0]) return XR_ERROR_API_LAYER_NOT_PRESENT;
-    *count = 1;
+    *count = (uint32_t)(sizeof(extensions) / sizeof(extensions[0]));
     if (!capacity) return XR_SUCCESS;
-    if (capacity < 1) return XR_ERROR_SIZE_INSUFFICIENT;
-    if (!properties || properties[0].type != XR_TYPE_EXTENSION_PROPERTIES)
-        return XR_ERROR_VALIDATION_FAILURE;
-    snprintf(properties[0].extensionName, sizeof(properties[0].extensionName), "%s", extension);
-    properties[0].extensionVersion = 1;
+    if (capacity < *count) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!properties) return XR_ERROR_VALIDATION_FAILURE;
+    for (uint32_t i = 0; i < *count; ++i) {
+        if (properties[i].type != XR_TYPE_EXTENSION_PROPERTIES)
+            return XR_ERROR_VALIDATION_FAILURE;
+        snprintf(properties[i].extensionName, sizeof(properties[i].extensionName), "%s", extensions[i]);
+        properties[i].extensionVersion = (i == 0) ? 10u : XR_EXT_hand_tracking_SPEC_VERSION;
+    }
     return XR_SUCCESS;
 }
 
@@ -93,12 +96,16 @@ static XrResult XRAPI_CALL oxrCreateInstance(
     if (createInfo->enabledExtensionCount && !createInfo->enabledExtensionNames)
         return XR_ERROR_VALIDATION_FAILURE;
     bool gles_enabled = false;
+    bool hand_tracking_enabled = false;
     for (uint32_t i = 0; i < createInfo->enabledExtensionCount; ++i) {
         const char *name = createInfo->enabledExtensionNames[i];
         if (!name) return XR_ERROR_VALIDATION_FAILURE;
         if (strcmp(name, "XR_KHR_opengl_es_enable") == 0) {
             if (gles_enabled) return XR_ERROR_NAME_INVALID;
             gles_enabled = true;
+        } else if (strcmp(name, XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0) {
+            if (hand_tracking_enabled) return XR_ERROR_NAME_INVALID;
+            hand_tracking_enabled = true;
         } else {
             return XR_ERROR_EXTENSION_NOT_PRESENT;
         }
@@ -119,6 +126,7 @@ static XrResult XRAPI_CALL oxrCreateInstance(
     *instance = (XrInstance)h;
     pthread_mutex_unlock(&g_lock);
     husk_xr_gles_set_instance_enabled((XrInstance)h, gles_enabled);
+    husk_xr_gles_set_hand_tracking_enabled((XrInstance)h, hand_tracking_enabled);
     return XR_SUCCESS;
 }
 
@@ -134,6 +142,7 @@ static XrResult XRAPI_CALL oxrDestroyInstance(XrInstance instance)
         return XR_ERROR_CALL_ORDER_INVALID;
     }
     husk_xr_gles_set_instance_enabled(instance, false);
+    husk_xr_gles_set_hand_tracking_enabled(instance, false);
     g_instance->magic = 0;
     free(g_instance);
     g_instance = NULL;
@@ -300,6 +309,11 @@ static PFN_xrVoidFunction find_proc(const char *name)
     if (gles && valid_instance(g_instance ? (XrInstance)g_instance : XR_NULL_HANDLE)) {
         if (strcmp(name, "xrGetOpenGLESGraphicsRequirementsKHR") == 0 &&
             !husk_xr_gles_instance_enabled((XrInstance)g_instance))
+            return NULL;
+        if ((strcmp(name, "xrCreateHandTrackerEXT") == 0 ||
+             strcmp(name, "xrDestroyHandTrackerEXT") == 0 ||
+             strcmp(name, "xrLocateHandJointsEXT") == 0) &&
+            !husk_xr_gles_hand_tracking_enabled((XrInstance)g_instance))
             return NULL;
         return gles;
     }
