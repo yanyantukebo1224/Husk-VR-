@@ -60,14 +60,14 @@ angle_build () {
         ldflags=("OTHER_LDFLAGS=\$(inherited) -Wl,-alias_list,$1")
     fi
 
+    # Husk needs ANGLE's GLES/EGL-on-Metal path, not WebKit's optional WebGPU backend.
+    # WebKit defaults ENABLE_WEBGL_WEBGPU=YES and links WebGPU.framework, which
+    # is absent from the Xcode 16.4 / iOS 18.5 SDK used by the hosted runner.
     env -i PATH="$PATH" HOME="$HOME" xcodebuild archive \
         -archivePath "ANGLE" -scheme "ANGLE" \
         -sdk iphoneos -arch arm64 -configuration Release \
         WEBCORE_LIBRARY_DIR="/usr/local/lib" NORMAL_UMBRELLA_FRAMEWORKS_DIR="" \
         CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-        # Husk needs ANGLE's GLES/EGL-on-Metal path, not WebKit's optional WebGPU backend.
-        # WebKit defaults ENABLE_WEBGL_WEBGPU=YES and links WebGPU.framework, which
-        # is absent from the Xcode 16.4 / iOS 18.5 SDK used by the hosted runner.
         ENABLE_WEBGL_WEBGPU=NO \
         WK_AVAILABILITY_OVERLAY_FLAGS="" WK_AVAILABILITY_OVERLAY_SWIFT_FLAGS="" \
         IPHONEOS_DEPLOYMENT_TARGET="15.5" \
