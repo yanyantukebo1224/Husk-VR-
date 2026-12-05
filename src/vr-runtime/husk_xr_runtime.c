@@ -122,3 +122,82 @@ const char *husk_xr_runtime_version(void)
 {
  return "HuskXR host bridge 0.2.0";
 }
+
+/* Host frame coordinator. Eye offsets are IPD defaults for preview only. */
+static bool frame_active;
+static uint64_t frame_index;
+static uint64_t frame_begun;
+static uint64_t frame_submitted;
+static uint64_t frame_dropped;
+
+static void rotate_by_quaternion(const float q[4], const float v[3], float out[3])
+{
+ const float tx=2.0f*(q[1]*v[2]-q[2]*v[1]);
+ const float ty=2.0f*(q[2]*v[0]-q[0]*v[2]);
+ const float tz=2.0f*(q[0]*v[1]-q[1]*v[0]);
+ out[0]=v[0]+q[3]*tx+(q[1]*tz-q[2]*ty);
+ out[1]=v[1]+q[3]*ty+(q[2]*tx-q[0]*tz);
+ out[2]=v[2]+q[3]*tz+(q[0]*ty-q[1]*tx);
+}
+
+bool husk_xr_frame_begin(uint64_t predicted_display_time_ns,bool should_render,
+                         HuskXRFrameState *out_frame)
+{
+ if(!out_frame)return false;
+ pthread_mutex_lock(&lock);
+ if(frame_active){
+  pthread_mutex_unlock(&lock);
+  return false;
+ }
+ frame_active=true;
+ frame_index++;
+ frame_begun++;
+ memset(out_frame,0,sizeof(*out_frame));
+ out_frame->frame_index=frame_index;
+ out_frame->predicted_display_time_ns=predicted_display_time_ns;
+ out_frame->should_render=should_render?1:0;
+
+ float orientation[4]={0,0,0,1};
+ float head_position[3]={0,0,0};
+ if(snapshot.head_valid){
+  memcpy(orientation,snapshot.head_orientation_xyzw,sizeof(orientation));
+  memcpy(head_position,snapshot.head_position,sizeof(head_position));
+ }
+ const float half_ipd=0.032f;
+ const float fov[4]={-0.785398163f,0.785398163f,0.785398163f,-0.785398163f};
+ for(int eye=0;eye<2;eye++){
+  float local_offset[3]={eye==0?-half_ipd:half_ipd,0,0};
+  float world_offset[3];
+  rotate_by_quaternion(orientation,local_offset,world_offset);
+  for(int axis=0;axis<3;axis++){
+   out_frame->eyes[eye].position[axis]=head_position[axis]+world_offset[axis];
+  }
+  memcpy(out_frame->eyes[eye].orientation_xyzw,orientation,sizeof(orientation));
+  memcpy(out_frame->eyes[eye].fov,fov,sizeof(fov));
+ }
+ pthread_mutex_unlock(&lock);
+ return true;
+}
+
+bool husk_xr_frame_end(uint64_t ended_frame_index,bool submitted)
+{
+ pthread_mutex_lock(&lock);
+ if(!frame_active||ended_frame_index!=frame_index){
+  pthread_mutex_unlock(&lock);
+  return false;
+ }
+ frame_active=false;
+ if(submitted)frame_submitted++;
+ else frame_dropped++;
+ pthread_mutex_unlock(&lock);
+ return true;
+}
+
+void husk_xr_frame_get_stats(uint64_t *begun,uint64_t *submitted,uint64_t *dropped)
+{
+ pthread_mutex_lock(&lock);
+ if(begun)*begun=frame_begun;
+ if(submitted)*submitted=frame_submitted;
+ if(dropped)*dropped=frame_dropped;
+ pthread_mutex_unlock(&lock);
+}
