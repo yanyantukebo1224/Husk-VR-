@@ -12,6 +12,8 @@ extern "C" {
 void husk_xr_gles_set_instance_enabled(XrInstance instance, bool enabled);
 void husk_xr_gles_set_hand_tracking_enabled(XrInstance instance, bool enabled);
 bool husk_xr_gles_hand_tracking_enabled(XrInstance instance);
+void husk_xr_gles_set_hand_interaction_enabled(XrInstance instance, bool enabled);
+bool husk_xr_gles_hand_interaction_enabled(XrInstance instance);
 bool husk_xr_gles_has_action_sets(XrInstance instance);
 bool husk_xr_gles_has_session(XrInstance instance);
 bool husk_xr_gles_instance_enabled(XrInstance instance);
