@@ -164,9 +164,15 @@ int main(void)
     assert(hook_count >= 30);
     PFN_xrVoidFunction init_fn = hook("xrInitializeLoaderKHR");
     assert(init_fn != NULL);
+    PFN_xrVoidFunction init_from_gipa = NULL;
+    PFN_xrGetInstanceProcAddr pre_instance_gipa = (PFN_xrGetInstanceProcAddr)hook("xrGetInstanceProcAddr");
+    assert(pre_instance_gipa(XR_NULL_HANDLE, "xrInitializeLoaderKHR", &init_from_gipa) == XR_SUCCESS);
+    assert(init_from_gipa == init_fn);
     XrLoaderInitInfoAndroidKHR loader_init = {0};
     loader_init.type = XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR;
     assert(((XrResult (XRAPI_CALL *)(const XrLoaderInitInfoAndroidKHR *))init_fn)(&loader_init) == XR_SUCCESS);
+    loader_init.type = XR_TYPE_UNKNOWN;
+    assert(((XrResult (XRAPI_CALL *)(const XrLoaderInitInfoAndroidKHR *))init_fn)(&loader_init) == XR_ERROR_VALIDATION_FAILURE);
 
     PFN_xrGetInstanceProcAddr gipa = (PFN_xrGetInstanceProcAddr)hook("xrGetInstanceProcAddr");
     assert(gipa != NULL);
