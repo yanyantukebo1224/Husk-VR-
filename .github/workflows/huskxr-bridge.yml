@@ -28,6 +28,7 @@ jobs:
             -Isrc/translation-layer-next \
             src/vr-runtime/husk_xr_runtime.c \
             src/translation-layer-next/husk-openxr.c \
+            src/translation-layer-next/husk-openxr-gles.c \
             tests/husk_openxr_runtime_test.c \
             -o /tmp/husk_openxr_runtime_test
       - name: Run OpenXR dispatch tests
