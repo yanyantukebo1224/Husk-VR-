@@ -6,7 +6,7 @@ import SwiftUI
 import simd
 
 /// Host sensor provider. ARKit supplies world pose; Vision supplies hand landmarks.
-/// Without a depth sensor, hand depth is estimated and must not be treated as metric.
+/// Vision landmarks are projected into ARKit world space using palm-scale depth estimation; depth is approximate, not sensor-measured.
 @MainActor
 final class HuskVRTracking: NSObject, ObservableObject {
  static let shared=HuskVRTracking()
@@ -84,20 +84,34 @@ final class HuskVRTracking: NSObject, ObservableObject {
  }
 
  /// Projects one Vision landmark into the current ARKit camera's world coordinates.
- /// The fixed 0.48 m depth is a fallback only; it is not a measured hand depth.
- private func worldPoint(_ point:VNRecognizedPoint,camera:ARCamera)->SIMD3<Float>{
+ /// Depth is estimated from apparent palm width with a conservative fallback; it is not sensor-measured or individually calibrated.
+ private func worldPoint(_ point:VNRecognizedPoint,camera:ARCamera,depth:Float)->SIMD3<Float>{
   let intrinsics=camera.intrinsics
   let resolution=camera.imageResolution
   let fx=intrinsics.columns.0.x
   let fy=intrinsics.columns.1.y
   let cx=intrinsics.columns.2.x
   let cy=intrinsics.columns.2.y
-  let depth:Float=0.48
   let u=Float(point.location.x)*Float(resolution.width)
   let y=(1-Float(point.location.y))*Float(resolution.height)
   let ray=SIMD4<Float>((u-cx)/fx*depth,-(y-cy)/fy*depth,-depth,1)
   let world=camera.transform*ray
   return SIMD3<Float>(world.x,world.y,world.z)
+ }
+
+ /// Approximate hand depth from apparent palm width. The 75 mm reference is a
+ /// population-level starting point, not a per-user calibration; clamp extremes
+ /// so brief landmark jitter cannot send the hand far through the scene.
+ private func estimatedHandDepth(_ observation:VNHumanHandPoseObservation,camera:ARCamera)->Float{
+  guard let index=try? observation.recognizedPoint(.indexMCP),
+        let little=try? observation.recognizedPoint(.littleMCP),
+        index.confidence>0.15,little.confidence>0.15 else{return 0.48}
+  let resolution=camera.imageResolution
+  let dx=Float(index.location.x-little.location.x)*Float(resolution.width)
+  let dy=Float(index.location.y-little.location.y)*Float(resolution.height)
+  let palmWidthPixels=max(1,sqrt(dx*dx+dy*dy))
+  let focalPixels=max(1,camera.intrinsics.columns.0.x)
+  return min(1.20,max(0.25,focalPixels*0.075/palmWidthPixels))
  }
 
  private func publish(_ point:SIMD3<Float>?,confidence:Float,hand:Int,joint:Int){
@@ -120,11 +134,12 @@ final class HuskVRTracking: NSObject, ObservableObject {
    let hand=observation.chirality == .left ? 0:1
    found[hand]=true
 
+   let handDepth=estimatedHandDepth(observation,camera:camera)
    var positions=[SIMD3<Float>?](repeating:nil,count:names.count)
    var confidence=[Float](repeating:0,count:names.count)
    for (index,name) in names.enumerated(){
     if let point=try? observation.recognizedPoint(name),point.confidence>0.10{
-     positions[index]=worldPoint(point,camera:camera)
+     positions[index]=worldPoint(point,camera:camera,depth:handDepth)
      confidence[index]=Float(point.confidence)
     }
    }
@@ -219,7 +234,7 @@ struct HuskVRHubView:View{
     }
    }
    Section("Accuracy"){
-    Text("The bridge uses the 26-joint OpenXR hand-joint ordering. Vision provides 21 2D landmarks; palm and metacarpal positions are estimated, and depth is projected to a fixed 0.48 m. This is not metric 3D finger tracking.")
+    Text("The bridge uses the 26-joint OpenXR hand-joint ordering. Vision provides 21 2D landmarks; palm and metacarpal positions are estimated, and depth is estimated from apparent palm width (with a fallback), not measured by a depth sensor. This is approximate 3D tracking, not calibrated metric hand tracking.")
      .font(.footnote).foregroundStyle(.secondary)
    }
    Section("QuestCraft"){
