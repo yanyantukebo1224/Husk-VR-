@@ -30,6 +30,6 @@ jobs:
             src/translation-layer-next/husk-openxr.c \
             src/translation-layer-next/husk-openxr-gles.c \
             tests/husk_openxr_runtime_test.c \
-            -o /tmp/husk_openxr_runtime_test
+            -lm -o /tmp/husk_openxr_runtime_test
       - name: Run OpenXR dispatch tests
         run: /tmp/husk_openxr_runtime_test
