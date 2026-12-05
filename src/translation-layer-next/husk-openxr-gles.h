@@ -11,6 +11,7 @@ extern "C" {
 
 void husk_xr_gles_set_instance_enabled(XrInstance instance, bool enabled);
 bool husk_xr_gles_has_session(XrInstance instance);
+bool husk_xr_gles_instance_enabled(XrInstance instance);
 XrResult husk_xr_gles_create_session(XrInstance, const XrSessionCreateInfo *, XrSession *);
 PFN_xrVoidFunction husk_xr_gles_get_proc(const char *name);
 
