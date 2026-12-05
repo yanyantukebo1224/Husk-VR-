@@ -1,0 +1,990 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * OpenXR OpenGL ES backend for Husk's ANGLE/EGL translation layer.
+ *
+ * This is the primary QuestCraft compatibility path: the established
+ * QuestCraft renderer uses its Light Thin Wrapper / GLES path. Vulkan is a
+ * separate optional renderer and is deliberately not advertised here.
+ *
+ * The game owns the EGL context. Husk creates OpenXR swapchain textures in
+ * that context and composites the submitted projection views into the current
+ * window framebuffer before the game's eglSwapBuffers call.
+ */
+#define XR_NO_PROTOTYPES 1
+#include "openxr/openxr.h"
+#include "husk-openxr-gles.h"
+#include "../vr-runtime/husk_xr_runtime.h"
+#include "husk-tl-egl.h"
+
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define HUSK_XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR ((XrStructureType)1000024001)
+#define HUSK_XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR ((XrStructureType)1000024002)
+#define HUSK_XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR ((XrStructureType)1000024003)
+#define HUSK_XR_GLES_IMAGE_COUNT 3
+#define HUSK_XR_GLES_MAX_SWAPCHAINS 16
+#define HUSK_XR_GLES_MAX_SPACES 64
+#define HUSK_XR_GLES_EVENT_CAPACITY 8
+#define HUSK_XR_GLES_MAGIC UINT64_C(0x4855534b474c4553)
+#define HUSK_XR_GLES_SWAP_MAGIC UINT64_C(0x4855534b53574150)
+#define HUSK_XR_GLES_SPACE_MAGIC UINT64_C(0x4855534b53504143)
+#define HUSK_XR_FRAME_PERIOD_NS UINT64_C(16666667)
+
+typedef unsigned int HGLenum;
+typedef unsigned int HGLuint;
+typedef int HGLint;
+typedef int HGLsizei;
+typedef unsigned char HGLboolean;
+typedef unsigned char HGLubyte;
+typedef void *HEGLContext;
+
+typedef struct {
+    XrStructureType type;
+    const void *next;
+    void *display;
+    void *config;
+    void *context;
+} HuskXrGraphicsBindingOpenGLESAndroidKHR;
+
+typedef struct {
+    XrStructureType type;
+    void *next;
+    HGLuint image;
+} HuskXrSwapchainImageOpenGLESKHR;
+
+typedef struct {
+    XrStructureType type;
+    void *next;
+    XrVersion minApiVersionSupported;
+    XrVersion maxApiVersionSupported;
+} HuskXrGraphicsRequirementsOpenGLESKHR;
+
+typedef struct HuskXrGlesSwapchain {
+    uint64_t magic;
+    struct HuskXrGlesSession *session;
+    uint32_t width, height, array_size, mip_count, sample_count;
+    int64_t format;
+    XrSwapchainUsageFlags usage;
+    HGLuint images[HUSK_XR_GLES_IMAGE_COUNT];
+    uint32_t next_image, acquired_image, released_image;
+    bool images_created, acquired, has_released;
+} HuskXrGlesSwapchain;
+
+typedef struct HuskXrGlesSpace {
+    uint64_t magic;
+    struct HuskXrGlesSession *session;
+    XrReferenceSpaceType type;
+    XrPosef offset;
+} HuskXrGlesSpace;
+
+typedef struct HuskXrGlesSession {
+    uint64_t magic;
+    XrInstance instance;
+    void *egl_context;
+    bool running, frame_waited, frame_begun;
+    bool ready_event_pending, focus_event_pending, stopping_event_pending;
+    XrSessionState state;
+    XrTime predicted_time;
+    HuskXRFrameState host_frame;
+    HuskXrGlesSwapchain *swapchains[HUSK_XR_GLES_MAX_SWAPCHAINS];
+    size_t swapchain_count;
+    HuskXrGlesSpace *spaces[HUSK_XR_GLES_MAX_SPACES];
+    size_t space_count;
+} HuskXrGlesSession;
+
+static pthread_mutex_t g_gles_lock = PTHREAD_MUTEX_INITIALIZER;
+static XrInstance g_enabled_instance;
+static HuskXrGlesSession *g_session;
+
+typedef struct {
+    void *(*eglGetCurrentContext)(void);
+    void (*GenTextures)(HGLsizei, HGLuint *);
+    void (*DeleteTextures)(HGLsizei, const HGLuint *);
+    void (*BindTexture)(HGLenum, HGLuint);
+    void (*TexStorage2D)(HGLenum, HGLsizei, HGLenum, HGLsizei, HGLsizei);
+    void (*TexStorage3D)(HGLenum, HGLsizei, HGLenum, HGLsizei, HGLsizei, HGLsizei);
+    void (*TexParameteri)(HGLenum, HGLenum, HGLint);
+    HGLuint (*CreateShader)(HGLenum);
+    void (*ShaderSource)(HGLuint, HGLsizei, const char *const *, const HGLint *);
+    void (*CompileShader)(HGLuint);
+    void (*GetShaderiv)(HGLuint, HGLenum, HGLint *);
+    HGLuint (*CreateProgram)(void);
+    void (*AttachShader)(HGLuint, HGLuint);
+    void (*LinkProgram)(HGLuint);
+    void (*GetProgramiv)(HGLuint, HGLenum, HGLint *);
+    void (*DeleteShader)(HGLuint);
+    void (*DeleteProgram)(HGLuint);
+    void (*UseProgram)(HGLuint);
+    HGLint (*GetUniformLocation)(HGLuint, const char *);
+    void (*Uniform1i)(HGLint, HGLint);
+    void (*Uniform1f)(HGLint, float);
+    void (*Uniform4f)(HGLint, float, float, float, float);
+    void (*ActiveTexture)(HGLenum);
+    void (*DrawArrays)(HGLenum, HGLint, HGLsizei);
+    void (*Viewport)(HGLint, HGLint, HGLsizei, HGLsizei);
+    void (*GetIntegerv)(HGLenum, HGLint *);
+    HGLboolean (*IsEnabled)(HGLenum);
+    void (*Enable)(HGLenum);
+    void (*Disable)(HGLenum);
+    void (*BindFramebuffer)(HGLenum, HGLuint);
+    void (*BindVertexArray)(HGLuint);
+    void (*ColorMask)(HGLboolean, HGLboolean, HGLboolean, HGLboolean);
+    void (*GetBooleanv)(HGLenum, HGLboolean *);
+    HGLenum (*GetError)(void);
+    bool loaded;
+} HuskGlesFns;
+
+static HuskGlesFns G;
+
+#define HGL_TEXTURE_2D 0x0DE1u
+#define HGL_TEXTURE_2D_ARRAY 0x8C1Au
+#define HGL_TEXTURE0 0x84C0u
+#define HGL_TEXTURE_BINDING_2D 0x8069u
+#define HGL_TEXTURE_BINDING_2D_ARRAY 0x8C1Du
+#define HGL_TEXTURE_MIN_FILTER 0x2801u
+#define HGL_TEXTURE_MAG_FILTER 0x2800u
+#define HGL_TEXTURE_WRAP_S 0x2802u
+#define HGL_TEXTURE_WRAP_T 0x2803u
+#define HGL_LINEAR 0x2601
+#define HGL_NEAREST 0x2600
+#define HGL_CLAMP_TO_EDGE 0x812F
+#define HGL_RGBA8 0x8058
+#define HGL_SRGB8_ALPHA8 0x8C43
+#define HGL_RGBA16F 0x881A
+#define HGL_DEPTH_COMPONENT24 0x81A6
+#define HGL_DEPTH24_STENCIL8 0x88F0
+#define HGL_VERTEX_SHADER 0x8B31u
+#define HGL_FRAGMENT_SHADER 0x8B30u
+#define HGL_COMPILE_STATUS 0x8B81u
+#define HGL_LINK_STATUS 0x8B82u
+#define HGL_TRIANGLE_STRIP 0x0005u
+#define HGL_CURRENT_PROGRAM 0x8B8Du
+#define HGL_ACTIVE_TEXTURE 0x84E0u
+#define HGL_FRAMEBUFFER 0x8D40u
+#define HGL_FRAMEBUFFER_BINDING 0x8CA6u
+#define HGL_VERTEX_ARRAY_BINDING 0x85B5u
+#define HGL_VIEWPORT 0x0BA2u
+#define HGL_COLOR_WRITEMASK 0x0C23u
+#define HGL_DEPTH_TEST 0x0B71u
+#define HGL_CULL_FACE 0x0B44u
+#define HGL_BLEND 0x0BE2u
+#define HGL_SCISSOR_TEST 0x0C11u
+#define HGL_STENCIL_TEST 0x0B90u
+#define HGL_NO_ERROR 0u
+
+static const int64_t k_gles_formats[] = {
+    HGL_RGBA8, HGL_SRGB8_ALPHA8, HGL_RGBA16F,
+    HGL_DEPTH24_STENCIL8, HGL_DEPTH_COMPONENT24
+};
+
+static bool load_gles(void)
+{
+    if (G.loaded) return true;
+#define HGL_LOAD(field, name) do { *(void **)(&G.field) = tl_egl_resolve(name); if (!G.field) return false; } while (0)
+    HGL_LOAD(eglGetCurrentContext, "eglGetCurrentContext");
+    HGL_LOAD(GenTextures, "glGenTextures");
+    HGL_LOAD(DeleteTextures, "glDeleteTextures");
+    HGL_LOAD(BindTexture, "glBindTexture");
+    HGL_LOAD(TexStorage2D, "glTexStorage2D");
+    HGL_LOAD(TexStorage3D, "glTexStorage3D");
+    HGL_LOAD(TexParameteri, "glTexParameteri");
+    HGL_LOAD(CreateShader, "glCreateShader");
+    HGL_LOAD(ShaderSource, "glShaderSource");
+    HGL_LOAD(CompileShader, "glCompileShader");
+    HGL_LOAD(GetShaderiv, "glGetShaderiv");
+    HGL_LOAD(CreateProgram, "glCreateProgram");
+    HGL_LOAD(AttachShader, "glAttachShader");
+    HGL_LOAD(LinkProgram, "glLinkProgram");
+    HGL_LOAD(GetProgramiv, "glGetProgramiv");
+    HGL_LOAD(DeleteShader, "glDeleteShader");
+    HGL_LOAD(DeleteProgram, "glDeleteProgram");
+    HGL_LOAD(UseProgram, "glUseProgram");
+    HGL_LOAD(GetUniformLocation, "glGetUniformLocation");
+    HGL_LOAD(Uniform1i, "glUniform1i");
+    HGL_LOAD(Uniform1f, "glUniform1f");
+    HGL_LOAD(Uniform4f, "glUniform4f");
+    HGL_LOAD(ActiveTexture, "glActiveTexture");
+    HGL_LOAD(DrawArrays, "glDrawArrays");
+    HGL_LOAD(Viewport, "glViewport");
+    HGL_LOAD(GetIntegerv, "glGetIntegerv");
+    HGL_LOAD(IsEnabled, "glIsEnabled");
+    HGL_LOAD(Enable, "glEnable");
+    HGL_LOAD(Disable, "glDisable");
+    HGL_LOAD(BindFramebuffer, "glBindFramebuffer");
+    HGL_LOAD(BindVertexArray, "glBindVertexArray");
+    HGL_LOAD(ColorMask, "glColorMask");
+    HGL_LOAD(GetBooleanv, "glGetBooleanv");
+    HGL_LOAD(GetError, "glGetError");
+#undef HGL_LOAD
+    G.loaded = true;
+    return true;
+}
+
+static uint64_t monotonic_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
+
+static bool valid_session(XrSession handle)
+{
+    return g_session && (XrSession)g_session == handle &&
+           g_session->magic == HUSK_XR_GLES_MAGIC;
+}
+
+static bool valid_swapchain(XrSwapchain handle, HuskXrGlesSwapchain **out)
+{
+    if (!handle) return false;
+    HuskXrGlesSwapchain *sc = (HuskXrGlesSwapchain *)handle;
+    if (sc->magic != HUSK_XR_GLES_SWAP_MAGIC || !sc->session ||
+        !valid_session((XrSession)sc->session)) return false;
+    if (out) *out = sc;
+    return true;
+}
+
+static bool valid_space(XrSpace handle, HuskXrGlesSpace **out)
+{
+    if (!handle) return false;
+    HuskXrGlesSpace *sp = (HuskXrGlesSpace *)handle;
+    if (sp->magic != HUSK_XR_GLES_SPACE_MAGIC || !sp->session ||
+        !valid_session((XrSession)sp->session)) return false;
+    if (out) *out = sp;
+    return true;
+}
+
+void husk_xr_gles_set_instance_enabled(XrInstance instance, bool enabled)
+{
+    pthread_mutex_lock(&g_gles_lock);
+    if (enabled) g_enabled_instance = instance;
+    else if (g_enabled_instance == instance) g_enabled_instance = XR_NULL_HANDLE;
+    pthread_mutex_unlock(&g_gles_lock);
+}
+
+bool husk_xr_gles_has_session(XrInstance instance)
+{
+    pthread_mutex_lock(&g_gles_lock);
+    bool result = g_session && g_session->instance == instance;
+    pthread_mutex_unlock(&g_gles_lock);
+    return result;
+}
+
+XrResult husk_xr_gles_create_session(XrInstance instance,
+    const XrSessionCreateInfo *createInfo, XrSession *session)
+{
+    if (!createInfo || !session || createInfo->type != XR_TYPE_SESSION_CREATE_INFO)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (createInfo->systemId != 1) return XR_ERROR_SYSTEM_INVALID;
+
+    pthread_mutex_lock(&g_gles_lock);
+    bool enabled = g_enabled_instance == instance;
+    if (!enabled) {
+        pthread_mutex_unlock(&g_gles_lock);
+        return XR_ERROR_EXTENSION_NOT_PRESENT;
+    }
+    if (g_session) {
+        pthread_mutex_unlock(&g_gles_lock);
+        return XR_ERROR_LIMIT_REACHED;
+    }
+    pthread_mutex_unlock(&g_gles_lock);
+
+    const HuskXrGraphicsBindingOpenGLESAndroidKHR *binding = NULL;
+    for (const XrBaseInStructure *node = (const XrBaseInStructure *)createInfo->next;
+         node; node = node->next) {
+        if (node->type == HUSK_XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR) {
+            binding = (const HuskXrGraphicsBindingOpenGLESAndroidKHR *)node;
+            break;
+        }
+    }
+    if (!binding || !binding->context || !load_gles())
+        return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    if (G.eglGetCurrentContext() != binding->context)
+        return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+
+    HuskXrGlesSession *s = calloc(1, sizeof(*s));
+    if (!s) return XR_ERROR_RUNTIME_FAILURE;
+    s->magic = HUSK_XR_GLES_MAGIC;
+    s->instance = instance;
+    s->egl_context = binding->context;
+    s->state = XR_SESSION_STATE_READY;
+    s->ready_event_pending = true;
+
+    pthread_mutex_lock(&g_gles_lock);
+    if (g_session) {
+        pthread_mutex_unlock(&g_gles_lock);
+        free(s);
+        return XR_ERROR_LIMIT_REACHED;
+    }
+    g_session = s;
+    pthread_mutex_unlock(&g_gles_lock);
+    *session = (XrSession)s;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesDestroySession(XrSession session)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    HuskXrGlesSession *s = g_session;
+    if (s->running || s->frame_waited || s->swapchain_count || s->space_count)
+        return XR_ERROR_CALL_ORDER_INVALID;
+    pthread_mutex_lock(&g_gles_lock);
+    s->magic = 0;
+    g_session = NULL;
+    pthread_mutex_unlock(&g_gles_lock);
+    free(s);
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesBeginSession(XrSession session,
+    const XrSessionBeginInfo *beginInfo)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!beginInfo || beginInfo->type != XR_TYPE_SESSION_BEGIN_INFO)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (beginInfo->primaryViewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+        return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    if (g_session->running || g_session->state != XR_SESSION_STATE_READY)
+        return XR_ERROR_CALL_ORDER_INVALID;
+    g_session->running = true;
+    g_session->state = XR_SESSION_STATE_FOCUSED;
+    g_session->focus_event_pending = true;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesEndSession(XrSession session)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!g_session->running || g_session->frame_waited)
+        return XR_ERROR_CALL_ORDER_INVALID;
+    g_session->running = false;
+    g_session->state = XR_SESSION_STATE_STOPPING;
+    g_session->stopping_event_pending = true;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesRequestExitSession(XrSession session)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
+    g_session->state = XR_SESSION_STATE_STOPPING;
+    g_session->stopping_event_pending = true;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesPollEvent(XrInstance instance, XrEventDataBuffer *buffer)
+{
+    if (!buffer || buffer->type != XR_TYPE_EVENT_DATA_BUFFER)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (!g_session || g_session->instance != instance)
+        return XR_EVENT_UNAVAILABLE;
+
+    XrSessionState next = XR_SESSION_STATE_UNKNOWN;
+    bool pending = false;
+    if (g_session->ready_event_pending) {
+        g_session->ready_event_pending = false;
+        next = XR_SESSION_STATE_READY;
+        pending = true;
+    } else if (g_session->focus_event_pending) {
+        g_session->focus_event_pending = false;
+        next = XR_SESSION_STATE_FOCUSED;
+        pending = true;
+    } else if (g_session->stopping_event_pending) {
+        g_session->stopping_event_pending = false;
+        next = XR_SESSION_STATE_STOPPING;
+        pending = true;
+    }
+    if (!pending) return XR_EVENT_UNAVAILABLE;
+
+    XrEventDataSessionStateChanged *event =
+        (XrEventDataSessionStateChanged *)buffer;
+    memset(buffer, 0, sizeof(*buffer));
+    event->type = XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED;
+    event->session = (XrSession)g_session;
+    event->time = (XrTime)monotonic_ns();
+    event->state = next;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesWaitFrame(XrSession session,
+    const XrFrameWaitInfo *waitInfo, XrFrameState *frameState)
+{
+    (void)waitInfo;
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!frameState || frameState->type != XR_TYPE_FRAME_STATE)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
+    if (g_session->frame_waited) return XR_ERROR_CALL_ORDER_INVALID;
+    g_session->predicted_time = (XrTime)(monotonic_ns() + HUSK_XR_FRAME_PERIOD_NS);
+    g_session->frame_waited = true;
+    frameState->predictedDisplayTime = g_session->predicted_time;
+    frameState->predictedDisplayPeriod = (XrDuration)HUSK_XR_FRAME_PERIOD_NS;
+    frameState->shouldRender = XR_TRUE;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesBeginFrame(XrSession session,
+    const XrFrameBeginInfo *beginInfo)
+{
+    (void)beginInfo;
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
+    if (!g_session->frame_waited || g_session->frame_begun)
+        return XR_ERROR_CALL_ORDER_INVALID;
+    if (!husk_xr_frame_begin((uint64_t)g_session->predicted_time, true,
+                             &g_session->host_frame))
+        return XR_ERROR_RUNTIME_FAILURE;
+    g_session->frame_begun = true;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesLocateViews(XrSession session,
+    const XrViewLocateInfo *locateInfo, XrViewState *viewState,
+    uint32_t capacity, uint32_t *count, XrView *views)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!locateInfo || locateInfo->type != XR_TYPE_VIEW_LOCATE_INFO ||
+        !viewState || viewState->type != XR_TYPE_VIEW_STATE || !count)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (locateInfo->viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+        return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    if (!g_session->frame_waited) return XR_ERROR_CALL_ORDER_INVALID;
+    *count = 2;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < 2) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!views) return XR_ERROR_VALIDATION_FAILURE;
+
+    HuskXRTrackingSnapshot tracking = {0};
+    bool tracked = husk_xr_tracking_copy(&tracking) && tracking.head_valid;
+    viewState->viewStateFlags = tracked
+        ? (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT |
+           XR_VIEW_STATE_ORIENTATION_TRACKED_BIT | XR_VIEW_STATE_POSITION_TRACKED_BIT)
+        : (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT);
+
+    for (uint32_t eye = 0; eye < 2; ++eye) {
+        if (views[eye].type != XR_TYPE_VIEW) return XR_ERROR_VALIDATION_FAILURE;
+        views[eye].pose.orientation.x = g_session->host_frame.eyes[eye].orientation_xyzw[0];
+        views[eye].pose.orientation.y = g_session->host_frame.eyes[eye].orientation_xyzw[1];
+        views[eye].pose.orientation.z = g_session->host_frame.eyes[eye].orientation_xyzw[2];
+        views[eye].pose.orientation.w = g_session->host_frame.eyes[eye].orientation_xyzw[3];
+        views[eye].pose.position.x = g_session->host_frame.eyes[eye].position[0];
+        views[eye].pose.position.y = g_session->host_frame.eyes[eye].position[1];
+        views[eye].pose.position.z = g_session->host_frame.eyes[eye].position[2];
+        views[eye].fov.angleLeft = g_session->host_frame.eyes[eye].fov[0];
+        views[eye].fov.angleRight = g_session->host_frame.eyes[eye].fov[1];
+        views[eye].fov.angleUp = g_session->host_frame.eyes[eye].fov[2];
+        views[eye].fov.angleDown = g_session->host_frame.eyes[eye].fov[3];
+    }
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesEnumerateSwapchainFormats(XrSession session,
+    uint32_t capacity, uint32_t *count, int64_t *formats)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    uint32_t n = (uint32_t)(sizeof(k_gles_formats) / sizeof(k_gles_formats[0]));
+    *count = n;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < n) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!formats) return XR_ERROR_VALIDATION_FAILURE;
+    memcpy(formats, k_gles_formats, sizeof(k_gles_formats));
+    return XR_SUCCESS;
+}
+
+static bool valid_format(int64_t format)
+{
+    for (size_t i = 0; i < sizeof(k_gles_formats)/sizeof(k_gles_formats[0]); ++i)
+        if (k_gles_formats[i] == format) return true;
+    return false;
+}
+
+static XrResult XRAPI_CALL glesCreateSwapchain(XrSession session,
+    const XrSwapchainCreateInfo *createInfo, XrSwapchain *swapchain)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!createInfo || createInfo->type != XR_TYPE_SWAPCHAIN_CREATE_INFO || !swapchain)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
+    if (createInfo->width == 0 || createInfo->height == 0 ||
+        createInfo->width > 2048 || createInfo->height > 2048 ||
+        createInfo->arraySize == 0 || createInfo->arraySize > 2 ||
+        createInfo->faceCount != 1 || createInfo->mipCount == 0 ||
+        createInfo->mipCount > 4 || createInfo->sampleCount != 1 ||
+        !valid_format(createInfo->format))
+        return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+    if (g_session->swapchain_count >= HUSK_XR_GLES_MAX_SWAPCHAINS)
+        return XR_ERROR_LIMIT_REACHED;
+
+    HuskXrGlesSwapchain *sc = calloc(1, sizeof(*sc));
+    if (!sc) return XR_ERROR_RUNTIME_FAILURE;
+    sc->magic = HUSK_XR_GLES_SWAP_MAGIC;
+    sc->session = g_session;
+    sc->width = createInfo->width;
+    sc->height = createInfo->height;
+    sc->array_size = createInfo->arraySize;
+    sc->mip_count = createInfo->mipCount;
+    sc->sample_count = createInfo->sampleCount;
+    sc->format = createInfo->format;
+    sc->usage = createInfo->usageFlags;
+    g_session->swapchains[g_session->swapchain_count++] = sc;
+    *swapchain = (XrSwapchain)sc;
+    return XR_SUCCESS;
+}
+
+static XrResult create_swapchain_images(HuskXrGlesSwapchain *sc)
+{
+    if (sc->images_created) return XR_SUCCESS;
+    if (!load_gles() || G.eglGetCurrentContext() != sc->session->egl_context)
+        return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+
+    HGLenum target = sc->array_size > 1 ? HGL_TEXTURE_2D_ARRAY : HGL_TEXTURE_2D;
+    G.GenTextures(HUSK_XR_GLES_IMAGE_COUNT, sc->images);
+    for (int i = 0; i < HUSK_XR_GLES_IMAGE_COUNT; ++i) {
+        G.BindTexture(target, sc->images[i]);
+        if (sc->array_size > 1)
+            G.TexStorage3D(target, (HGLsizei)sc->mip_count, (HGLenum)sc->format,
+                           (HGLsizei)sc->width, (HGLsizei)sc->height,
+                           (HGLsizei)sc->array_size);
+        else
+            G.TexStorage2D(target, (HGLsizei)sc->mip_count, (HGLenum)sc->format,
+                           (HGLsizei)sc->width, (HGLsizei)sc->height);
+        HGLint filter = (sc->format == HGL_DEPTH24_STENCIL8 ||
+                         sc->format == HGL_DEPTH_COMPONENT24) ? HGL_NEAREST : HGL_LINEAR;
+        G.TexParameteri(target, HGL_TEXTURE_MIN_FILTER, filter);
+        G.TexParameteri(target, HGL_TEXTURE_MAG_FILTER, filter);
+        G.TexParameteri(target, HGL_TEXTURE_WRAP_S, HGL_CLAMP_TO_EDGE);
+        G.TexParameteri(target, HGL_TEXTURE_WRAP_T, HGL_CLAMP_TO_EDGE);
+        if (G.GetError() != HGL_NO_ERROR) {
+            G.DeleteTextures(HUSK_XR_GLES_IMAGE_COUNT, sc->images);
+            memset(sc->images, 0, sizeof(sc->images));
+            return XR_ERROR_RUNTIME_FAILURE;
+        }
+    }
+    sc->images_created = true;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesEnumerateSwapchainImages(XrSwapchain swapchain,
+    uint32_t capacity, uint32_t *count, XrSwapchainImageBaseHeader *images)
+{
+    HuskXrGlesSwapchain *sc = NULL;
+    if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    *count = HUSK_XR_GLES_IMAGE_COUNT;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < HUSK_XR_GLES_IMAGE_COUNT) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!images) return XR_ERROR_VALIDATION_FAILURE;
+    XrResult result = create_swapchain_images(sc);
+    if (result != XR_SUCCESS) return result;
+    HuskXrSwapchainImageOpenGLESKHR *out = (HuskXrSwapchainImageOpenGLESKHR *)images;
+    for (uint32_t i = 0; i < HUSK_XR_GLES_IMAGE_COUNT; ++i) {
+        if (out[i].type != HUSK_XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR)
+            return XR_ERROR_VALIDATION_FAILURE;
+        out[i].image = sc->images[i];
+    }
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesDestroySwapchain(XrSwapchain swapchain)
+{
+    HuskXrGlesSwapchain *sc = NULL;
+    if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
+    if (sc->acquired) return XR_ERROR_CALL_ORDER_INVALID;
+    if (sc->images_created && load_gles() &&
+        G.eglGetCurrentContext() == sc->session->egl_context)
+        G.DeleteTextures(HUSK_XR_GLES_IMAGE_COUNT, sc->images);
+    for (size_t i = 0; i < g_session->swapchain_count; ++i) {
+        if (g_session->swapchains[i] == sc) {
+            for (size_t j = i + 1; j < g_session->swapchain_count; ++j)
+                g_session->swapchains[j - 1] = g_session->swapchains[j];
+            g_session->swapchains[--g_session->swapchain_count] = NULL;
+            break;
+        }
+    }
+    sc->magic = 0;
+    free(sc);
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesAcquireSwapchainImage(XrSwapchain swapchain,
+    const XrSwapchainImageAcquireInfo *info, uint32_t *index)
+{
+    (void)info;
+    HuskXrGlesSwapchain *sc = NULL;
+    if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
+    if (!index) return XR_ERROR_VALIDATION_FAILURE;
+    if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
+    if (sc->acquired) return XR_ERROR_CALL_ORDER_INVALID;
+    sc->acquired_image = sc->next_image;
+    sc->next_image = (sc->next_image + 1) % HUSK_XR_GLES_IMAGE_COUNT;
+    sc->acquired = true;
+    *index = sc->acquired_image;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesWaitSwapchainImage(XrSwapchain swapchain,
+    const XrSwapchainImageWaitInfo *info)
+{
+    (void)info;
+    HuskXrGlesSwapchain *sc = NULL;
+    if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
+    return sc->acquired ? XR_SUCCESS : XR_ERROR_CALL_ORDER_INVALID;
+}
+
+static XrResult XRAPI_CALL glesReleaseSwapchainImage(XrSwapchain swapchain,
+    const XrSwapchainImageReleaseInfo *info)
+{
+    (void)info;
+    HuskXrGlesSwapchain *sc = NULL;
+    if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
+    if (!sc->acquired) return XR_ERROR_CALL_ORDER_INVALID;
+    sc->released_image = sc->acquired_image;
+    sc->has_released = true;
+    sc->acquired = false;
+    return XR_SUCCESS;
+}
+
+static HGLuint g_compositor_program;
+static HGLint g_compositor_rect, g_compositor_texture, g_compositor_layer;
+static HGLint g_compositor_array_mode;
+static bool g_compositor_ready;
+
+static bool build_compositor(void)
+{
+    if (g_compositor_ready) return true;
+    if (!load_gles()) return false;
+    static const char *vs =
+        "#version 300 es\n"
+        "out vec2 vUv; uniform vec4 uRect;\n"
+        "void main(){ vec2 p=vec2(float(gl_VertexID&1),float((gl_VertexID>>1)&1));"
+        "vUv=uRect.xy+p*uRect.zw; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+    static const char *fs =
+        "#version 300 es\nprecision highp float; in vec2 vUv; out vec4 o;"
+        "uniform sampler2D uTex; void main(){ o=texture(uTex,vUv); }\n";
+    static const char *fs_array =
+        "#version 300 es\nprecision highp float; precision highp sampler2DArray;"
+        "in vec2 vUv; out vec4 o; uniform sampler2DArray uTex; uniform float uLayer;"
+        "void main(){ o=texture(uTex,vec3(vUv,uLayer)); }\n";
+
+    HGLuint v = G.CreateShader(HGL_VERTEX_SHADER);
+    HGLuint f = G.CreateShader(HGL_FRAGMENT_SHADER);
+    HGLuint fa = G.CreateShader(HGL_FRAGMENT_SHADER);
+    if (!v || !f || !fa) return false;
+    G.ShaderSource(v, 1, &vs, NULL);
+    G.ShaderSource(f, 1, &fs, NULL);
+    G.ShaderSource(fa, 1, &fs_array, NULL);
+    G.CompileShader(v); G.CompileShader(f); G.CompileShader(fa);
+    HGLint ok = 0;
+    G.GetShaderiv(v, HGL_COMPILE_STATUS, &ok); if (!ok) return false;
+    G.GetShaderiv(f, HGL_COMPILE_STATUS, &ok); if (!ok) return false;
+    G.GetShaderiv(fa, HGL_COMPILE_STATUS, &ok); if (!ok) return false;
+
+    g_compositor_program = G.CreateProgram();
+    G.AttachShader(g_compositor_program, v); G.AttachShader(g_compositor_program, f);
+    G.LinkProgram(g_compositor_program);
+    G.GetProgramiv(g_compositor_program, HGL_LINK_STATUS, &ok);
+    if (!ok) return false;
+    g_compositor_rect = G.GetUniformLocation(g_compositor_program, "uRect");
+    g_compositor_texture = G.GetUniformLocation(g_compositor_program, "uTex");
+    G.DeleteShader(f);
+
+    /* The array shader uses the same vertex stage and its own program. */
+    static HGLuint array_program;
+    if (!array_program) {
+        array_program = G.CreateProgram();
+        G.AttachShader(array_program, v); G.AttachShader(array_program, fa);
+        G.LinkProgram(array_program);
+        G.GetProgramiv(array_program, HGL_LINK_STATUS, &ok);
+        if (!ok) return false;
+    }
+    g_compositor_layer = G.GetUniformLocation(array_program, "uLayer");
+    g_compositor_array_mode = (HGLint)array_program;
+    G.DeleteShader(v); G.DeleteShader(fa);
+    g_compositor_ready = true;
+    return true;
+}
+
+typedef struct {
+    HGLint program, active_texture, texture_2d, texture_array;
+    HGLint framebuffer, vertex_array, viewport[4];
+    HGLboolean color_mask[4], enabled[5];
+} HuskGlesSavedState;
+
+static const HGLenum k_gl_caps[5] = {
+    HGL_DEPTH_TEST, HGL_CULL_FACE, HGL_BLEND, HGL_SCISSOR_TEST, HGL_STENCIL_TEST
+};
+
+static bool composite_projection(const XrCompositionLayerProjection *projection)
+{
+    if (!projection || projection->viewCount < 2 || !load_gles() ||
+        G.eglGetCurrentContext() != g_session->egl_context || !build_compositor())
+        return false;
+
+    HuskGlesSavedState st = {0};
+    G.GetIntegerv(HGL_CURRENT_PROGRAM, &st.program);
+    G.GetIntegerv(HGL_ACTIVE_TEXTURE, &st.active_texture);
+    G.GetIntegerv(HGL_FRAMEBUFFER_BINDING, &st.framebuffer);
+    G.GetIntegerv(HGL_VERTEX_ARRAY_BINDING, &st.vertex_array);
+    G.GetIntegerv(HGL_VIEWPORT, st.viewport);
+    G.GetBooleanv(HGL_COLOR_WRITEMASK, st.color_mask);
+    G.ActiveTexture(HGL_TEXTURE0);
+    G.GetIntegerv(HGL_TEXTURE_BINDING_2D, &st.texture_2d);
+    G.GetIntegerv(HGL_TEXTURE_BINDING_2D_ARRAY, &st.texture_array);
+    for (int i = 0; i < 5; ++i) {
+        st.enabled[i] = G.IsEnabled(k_gl_caps[i]);
+        G.Disable(k_gl_caps[i]);
+    }
+
+    G.BindFramebuffer(HGL_FRAMEBUFFER, 0);
+    G.BindVertexArray(0);
+    G.ColorMask(1, 1, 1, 1);
+    bool drawn = true;
+    for (uint32_t eye = 0; eye < 2; ++eye) {
+        const XrCompositionLayerProjectionView *view = &projection->views[eye];
+        HuskXrGlesSwapchain *sc = NULL;
+        if (!valid_swapchain(view->subImage.swapchain, &sc) ||
+            !sc->images_created || !sc->has_released ||
+            view->subImage.imageArrayIndex >= sc->array_size) {
+            drawn = false;
+            break;
+        }
+        bool array = sc->array_size > 1;
+        HGLenum target = array ? HGL_TEXTURE_2D_ARRAY : HGL_TEXTURE_2D;
+        HGLuint program = array ? (HGLuint)g_compositor_array_mode : g_compositor_program;
+        G.UseProgram(program);
+        G.BindTexture(target, sc->images[sc->released_image]);
+        G.Uniform1i(g_compositor_texture, 0);
+        if (array) G.Uniform1f(g_compositor_layer, (float)view->subImage.imageArrayIndex);
+
+        const XrRect2Di *rect = &view->subImage.imageRect;
+        float x = (float)rect->offset.x / (float)sc->width;
+        float y = (float)rect->offset.y / (float)sc->height;
+        float w = rect->extent.width ? (float)rect->extent.width / (float)sc->width : 1.0f;
+        float h = rect->extent.height ? (float)rect->extent.height / (float)sc->height : 1.0f;
+        G.Uniform4f(g_compositor_rect, x, y, w, h);
+        G.Viewport(eye == 0 ? 0 : st.viewport[2] / 2, 0,
+                   st.viewport[2] / 2, st.viewport[3]);
+        G.DrawArrays(HGL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    G.Viewport(st.viewport[0], st.viewport[1], st.viewport[2], st.viewport[3]);
+    G.ColorMask(st.color_mask[0], st.color_mask[1], st.color_mask[2], st.color_mask[3]);
+    for (int i = 0; i < 5; ++i) if (st.enabled[i]) G.Enable(k_gl_caps[i]);
+    G.BindTexture(HGL_TEXTURE_2D, (HGLuint)st.texture_2d);
+    G.BindTexture(HGL_TEXTURE_2D_ARRAY, (HGLuint)st.texture_array);
+    G.ActiveTexture((HGLenum)st.active_texture);
+    G.UseProgram((HGLuint)st.program);
+    G.BindVertexArray((HGLuint)st.vertex_array);
+    G.BindFramebuffer(HGL_FRAMEBUFFER, (HGLuint)st.framebuffer);
+    return drawn;
+}
+
+static XrResult XRAPI_CALL glesEndFrame(XrSession session,
+    const XrFrameEndInfo *endInfo)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!endInfo || endInfo->type != XR_TYPE_FRAME_END_INFO)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
+    if (!g_session->frame_begun || !g_session->frame_waited)
+        return XR_ERROR_CALL_ORDER_INVALID;
+
+    bool submitted = false;
+    for (uint32_t i = 0; i < endInfo->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader *base = endInfo->layers[i];
+        if (!base || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        submitted = composite_projection((const XrCompositionLayerProjection *)base);
+        break;
+    }
+    (void)husk_xr_frame_end(g_session->host_frame.frame_index, submitted);
+    g_session->frame_begun = false;
+    g_session->frame_waited = false;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesEnumerateReferenceSpaces(XrSession session,
+    uint32_t capacity, uint32_t *count, XrReferenceSpaceType *spaces)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    *count = 2;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < 2) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!spaces) return XR_ERROR_VALIDATION_FAILURE;
+    spaces[0] = XR_REFERENCE_SPACE_TYPE_VIEW;
+    spaces[1] = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesCreateReferenceSpace(XrSession session,
+    const XrReferenceSpaceCreateInfo *createInfo, XrSpace *space)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!createInfo || createInfo->type != XR_TYPE_REFERENCE_SPACE_CREATE_INFO || !space)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (createInfo->referenceSpaceType != XR_REFERENCE_SPACE_TYPE_VIEW &&
+        createInfo->referenceSpaceType != XR_REFERENCE_SPACE_TYPE_LOCAL)
+        return XR_ERROR_REFERENCE_SPACE_UNSUPPORTED;
+    if (g_session->space_count >= HUSK_XR_GLES_MAX_SPACES) return XR_ERROR_LIMIT_REACHED;
+    HuskXrGlesSpace *sp = calloc(1, sizeof(*sp));
+    if (!sp) return XR_ERROR_RUNTIME_FAILURE;
+    sp->magic = HUSK_XR_GLES_SPACE_MAGIC;
+    sp->session = g_session;
+    sp->type = createInfo->referenceSpaceType;
+    sp->offset = createInfo->poseInReferenceSpace;
+    g_session->spaces[g_session->space_count++] = sp;
+    *space = (XrSpace)sp;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesDestroySpace(XrSpace space)
+{
+    HuskXrGlesSpace *sp = NULL;
+    if (!valid_space(space, &sp)) return XR_ERROR_HANDLE_INVALID;
+    for (size_t i = 0; i < g_session->space_count; ++i) {
+        if (g_session->spaces[i] == sp) {
+            for (size_t j = i + 1; j < g_session->space_count; ++j)
+                g_session->spaces[j - 1] = g_session->spaces[j];
+            g_session->spaces[--g_session->space_count] = NULL;
+            break;
+        }
+    }
+    sp->magic = 0;
+    free(sp);
+    return XR_SUCCESS;
+}
+
+static void quat_multiply(const XrQuaternionf *a, const XrQuaternionf *b, XrQuaternionf *o)
+{
+    o->x = a->w*b->x + a->x*b->w + a->y*b->z - a->z*b->y;
+    o->y = a->w*b->y - a->x*b->z + a->y*b->w + a->z*b->x;
+    o->z = a->w*b->z + a->x*b->y - a->y*b->x + a->z*b->w;
+    o->w = a->w*b->w - a->x*b->x - a->y*b->y - a->z*b->z;
+}
+
+static XrVector3f rotate_vector(const XrQuaternionf *q, XrVector3f v)
+{
+    XrVector3f t = {
+        2.0f*(q->y*v.z - q->z*v.y),
+        2.0f*(q->z*v.x - q->x*v.z),
+        2.0f*(q->x*v.y - q->y*v.x)
+    };
+    XrVector3f out = {
+        v.x + q->w*t.x + (q->y*t.z - q->z*t.y),
+        v.y + q->w*t.y + (q->z*t.x - q->x*t.z),
+        v.z + q->w*t.z + (q->x*t.y - q->y*t.x)
+    };
+    return out;
+}
+
+static XrPosef pose_multiply(const XrPosef *a, const XrPosef *b)
+{
+    XrPosef out;
+    quat_multiply(&a->orientation, &b->orientation, &out.orientation);
+    XrVector3f p = rotate_vector(&a->orientation, b->position);
+    out.position.x = a->position.x + p.x;
+    out.position.y = a->position.y + p.y;
+    out.position.z = a->position.z + p.z;
+    return out;
+}
+
+static XrPosef pose_inverse(const XrPosef *p)
+{
+    XrPosef out;
+    out.orientation = (XrQuaternionf){ -p->orientation.x, -p->orientation.y,
+                                      -p->orientation.z, p->orientation.w };
+    XrVector3f neg = { -p->position.x, -p->position.y, -p->position.z };
+    out.position = rotate_vector(&out.orientation, neg);
+    return out;
+}
+
+static XrPosef space_world_pose(const HuskXrGlesSpace *space, bool *tracked)
+{
+    XrPosef base = { { 0, 0, 0, 1 }, { 0, 0, 0 } };
+    if (space->type == XR_REFERENCE_SPACE_TYPE_VIEW) {
+        HuskXRTrackingSnapshot snapshot = {0};
+        if (husk_xr_tracking_copy(&snapshot) && snapshot.head_valid) {
+            base.orientation = (XrQuaternionf){
+                snapshot.head_orientation_xyzw[0], snapshot.head_orientation_xyzw[1],
+                snapshot.head_orientation_xyzw[2], snapshot.head_orientation_xyzw[3]
+            };
+            base.position = (XrVector3f){
+                snapshot.head_position[0], snapshot.head_position[1], snapshot.head_position[2]
+            };
+            if (tracked) *tracked = true;
+        } else if (tracked) *tracked = false;
+    } else if (tracked) {
+        *tracked = true;
+    }
+    return pose_multiply(&base, &space->offset);
+}
+
+static XrResult XRAPI_CALL glesLocateSpace(XrSpace space, XrSpace baseSpace,
+    XrTime time, XrSpaceLocation *location)
+{
+    (void)time;
+    HuskXrGlesSpace *target = NULL, *base = NULL;
+    if (!valid_space(space, &target) || !valid_space(baseSpace, &base))
+        return XR_ERROR_HANDLE_INVALID;
+    if (target->session != base->session) return XR_ERROR_HANDLE_INVALID;
+    if (!location || location->type != XR_TYPE_SPACE_LOCATION)
+        return XR_ERROR_VALIDATION_FAILURE;
+    bool targetTracked = false, baseTracked = false;
+    XrPosef targetWorld = space_world_pose(target, &targetTracked);
+    XrPosef baseWorld = space_world_pose(base, &baseTracked);
+    XrPosef inverse = pose_inverse(&baseWorld);
+    location->pose = pose_multiply(&inverse, &targetWorld);
+    location->locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+                              XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    if (targetTracked && baseTracked)
+        location->locationFlags |= XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+                                   XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesGetOpenGLESGraphicsRequirementsKHR(
+    XrInstance instance, XrSystemId systemId,
+    HuskXrGraphicsRequirementsOpenGLESKHR *requirements)
+{
+    if (!instance || !requirements ||
+        requirements->type != HUSK_XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (systemId != 1) return XR_ERROR_SYSTEM_INVALID;
+    requirements->minApiVersionSupported = XR_MAKE_VERSION(3, 0, 0);
+    requirements->maxApiVersionSupported = XR_MAKE_VERSION(3, 2, 0);
+    return XR_SUCCESS;
+}
+
+PFN_xrVoidFunction husk_xr_gles_get_proc(const char *name)
+{
+    if (!name) return NULL;
+#define HUSK_GLES_PROC(n, f) if (strcmp(name, n) == 0) return (PFN_xrVoidFunction)(f)
+    HUSK_GLES_PROC("xrDestroySession", glesDestroySession);
+    HUSK_GLES_PROC("xrBeginSession", glesBeginSession);
+    HUSK_GLES_PROC("xrEndSession", glesEndSession);
+    HUSK_GLES_PROC("xrRequestExitSession", glesRequestExitSession);
+    HUSK_GLES_PROC("xrPollEvent", glesPollEvent);
+    HUSK_GLES_PROC("xrWaitFrame", glesWaitFrame);
+    HUSK_GLES_PROC("xrBeginFrame", glesBeginFrame);
+    HUSK_GLES_PROC("xrEndFrame", glesEndFrame);
+    HUSK_GLES_PROC("xrLocateViews", glesLocateViews);
+    HUSK_GLES_PROC("xrEnumerateSwapchainFormats", glesEnumerateSwapchainFormats);
+    HUSK_GLES_PROC("xrCreateSwapchain", glesCreateSwapchain);
+    HUSK_GLES_PROC("xrDestroySwapchain", glesDestroySwapchain);
+    HUSK_GLES_PROC("xrEnumerateSwapchainImages", glesEnumerateSwapchainImages);
+    HUSK_GLES_PROC("xrAcquireSwapchainImage", glesAcquireSwapchainImage);
+    HUSK_GLES_PROC("xrWaitSwapchainImage", glesWaitSwapchainImage);
+    HUSK_GLES_PROC("xrReleaseSwapchainImage", glesReleaseSwapchainImage);
+    HUSK_GLES_PROC("xrEnumerateReferenceSpaces", glesEnumerateReferenceSpaces);
+    HUSK_GLES_PROC("xrCreateReferenceSpace", glesCreateReferenceSpace);
+    HUSK_GLES_PROC("xrDestroySpace", glesDestroySpace);
+    HUSK_GLES_PROC("xrLocateSpace", glesLocateSpace);
+    HUSK_GLES_PROC("xrGetOpenGLESGraphicsRequirementsKHR", glesGetOpenGLESGraphicsRequirementsKHR);
+#undef HUSK_GLES_PROC
+    return NULL;
+}
