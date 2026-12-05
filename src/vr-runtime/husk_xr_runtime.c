@@ -92,6 +92,23 @@ void husk_xr_controller_update(int slot,uint64_t timestamp_ns,bool connected,
  pthread_mutex_unlock(&lock);
 }
 
+bool husk_xr_tracking_get_hand_anchor(int hand,float *position,float *head_orientation_xyzw)
+{
+ if(hand<0||hand>1||!position||!head_orientation_xyzw)return false;
+ pthread_mutex_lock(&lock);
+ const HuskXRJoint *palm=&snapshot.hands[hand][HUSK_XR_HAND_JOINT_PALM];
+ const HuskXRJoint *wrist=&snapshot.hands[hand][HUSK_XR_HAND_JOINT_WRIST];
+ const HuskXRJoint *joint=palm->valid?palm:wrist;
+ bool valid=snapshot.hand_active[hand]&&joint->valid&&snapshot.head_valid;
+ if(valid){
+  position[0]=joint->x;position[1]=joint->y;position[2]=joint->z;
+  memcpy(head_orientation_xyzw,snapshot.head_orientation_xyzw,
+         sizeof(snapshot.head_orientation_xyzw));
+ }
+ pthread_mutex_unlock(&lock);
+ return valid;
+}
+
 void husk_xr_controller_pose_update(int slot,uint64_t timestamp_ns,
                                      float x,float y,float z,
                                      float qx,float qy,float qz,float qw,
