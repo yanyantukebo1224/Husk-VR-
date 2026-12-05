@@ -1463,7 +1463,6 @@ static XrPosef space_world_pose(const HuskXrGlesSpace *space, bool *tracked)
         } else if (tracked) *tracked = false;
         return pose_multiply(&base, &space->offset);
     }
-    }
     if (space->type == XR_REFERENCE_SPACE_TYPE_VIEW) {
         HuskXRTrackingSnapshot snapshot = {0};
         if (husk_xr_tracking_copy(&snapshot) && snapshot.head_valid) {
