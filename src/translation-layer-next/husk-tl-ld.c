@@ -223,6 +223,10 @@ static bool add_one(const char *path)
 
 bool tl_ld_add_apk(const char *path)
 {
+    /* Install the in-process OpenXR hooks before mapping any guest library. */
+    extern void husk_xr_openxr_install(void);
+    husk_xr_openxr_install();
+
     bool first = G.napks == 0;
     if (!add_one(path)) return false;
     if (first)
