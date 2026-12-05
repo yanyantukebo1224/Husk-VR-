@@ -1,0 +1,353 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * Husk's in-process OpenXR dispatch boundary.
+ *
+ * The Khronos ABI headers are vendored under openxr/. This first slice handles
+ * runtime discovery and capability queries. Graphics/session creation remains
+ * deliberately unavailable until the Vulkan/Metal swapchain path is connected:
+ * returning a fake successful session would make games fail later in rendering.
+ */
+#define XR_NO_PROTOTYPES 1
+#include "openxr/openxr.h"
+#include "openxr/openxr_loader_negotiation.h"
+
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern void tl_ld_interpose(const char *name, void *fn);
+
+#define HUSK_XR_RUNTIME_VERSION XR_MAKE_VERSION(0, 1, 0)
+#define HUSK_XR_SYSTEM_ID ((XrSystemId)1)
+#define HUSK_XR_EYE_WIDTH 896u
+#define HUSK_XR_EYE_HEIGHT 896u
+
+typedef struct HuskXRInstanceHandle {
+    uint64_t magic;
+    uint32_t sessions;
+} HuskXRInstanceHandle;
+
+#define HUSK_XR_INSTANCE_MAGIC UINT64_C(0x4855534b58524931)
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t g_install_once = PTHREAD_ONCE_INIT;
+static HuskXRInstanceHandle *g_instance;
+
+static bool valid_instance(XrInstance instance)
+{
+    HuskXRInstanceHandle *h = (HuskXRInstanceHandle *)instance;
+    return h && h == g_instance && h->magic == HUSK_XR_INSTANCE_MAGIC;
+}
+
+static XrResult XRAPI_CALL oxrEnumerateInstanceVersion(uint32_t *version)
+{
+    if (!version) return XR_ERROR_VALIDATION_FAILURE;
+    *version = (uint32_t)XR_API_VERSION_1_0;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
+    const char *layerName, uint32_t capacity, uint32_t *count,
+    XrExtensionProperties *properties)
+{
+    (void)properties;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    if (layerName && layerName[0]) return XR_ERROR_API_LAYER_NOT_PRESENT;
+    *count = 0; /* No graphics extension is advertised until its full path exists. */
+    (void)capacity;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrEnumerateApiLayerProperties(
+    uint32_t capacity, uint32_t *count, XrApiLayerProperties *properties)
+{
+    (void)capacity;
+    (void)properties;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    *count = 0;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrCreateInstance(
+    const XrInstanceCreateInfo *createInfo, XrInstance *instance)
+{
+    if (!createInfo || !instance ||
+        createInfo->type != XR_TYPE_INSTANCE_CREATE_INFO)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (createInfo->enabledApiLayerCount)
+        return XR_ERROR_API_LAYER_NOT_PRESENT;
+    if (createInfo->enabledExtensionCount)
+        return XR_ERROR_EXTENSION_NOT_PRESENT;
+    if (createInfo->applicationInfo.apiVersion &&
+        createInfo->applicationInfo.apiVersion > XR_API_VERSION_1_0)
+        return XR_ERROR_API_VERSION_UNSUPPORTED;
+
+    pthread_mutex_lock(&g_lock);
+    if (g_instance) {
+        pthread_mutex_unlock(&g_lock);
+        return XR_ERROR_LIMIT_REACHED;
+    }
+    HuskXRInstanceHandle *h = calloc(1, sizeof(*h));
+    if (!h) {
+        pthread_mutex_unlock(&g_lock);
+        return XR_ERROR_RUNTIME_FAILURE;
+    }
+    h->magic = HUSK_XR_INSTANCE_MAGIC;
+    g_instance = h;
+    *instance = (XrInstance)h;
+    pthread_mutex_unlock(&g_lock);
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrDestroyInstance(XrInstance instance)
+{
+    pthread_mutex_lock(&g_lock);
+    if (!valid_instance(instance)) {
+        pthread_mutex_unlock(&g_lock);
+        return XR_ERROR_HANDLE_INVALID;
+    }
+    if (g_instance->sessions) {
+        pthread_mutex_unlock(&g_lock);
+        return XR_ERROR_CALL_ORDER_INVALID;
+    }
+    g_instance->magic = 0;
+    free(g_instance);
+    g_instance = NULL;
+    pthread_mutex_unlock(&g_lock);
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrGetInstanceProperties(
+    XrInstance instance, XrInstanceProperties *properties)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!properties || properties->type != XR_TYPE_INSTANCE_PROPERTIES)
+        return XR_ERROR_VALIDATION_FAILURE;
+    properties->runtimeVersion = HUSK_XR_RUNTIME_VERSION;
+    snprintf(properties->runtimeName, sizeof(properties->runtimeName),
+             "HuskXR iOS");
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrGetSystem(
+    XrInstance instance, const XrSystemGetInfo *getInfo, XrSystemId *systemId)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!getInfo || !systemId || getInfo->type != XR_TYPE_SYSTEM_GET_INFO)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (getInfo->formFactor != XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY)
+        return XR_ERROR_FORM_FACTOR_UNSUPPORTED;
+    *systemId = HUSK_XR_SYSTEM_ID;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrGetSystemProperties(
+    XrInstance instance, XrSystemId systemId, XrSystemProperties *properties)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (systemId != HUSK_XR_SYSTEM_ID) return XR_ERROR_SYSTEM_INVALID;
+    if (!properties || properties->type != XR_TYPE_SYSTEM_PROPERTIES)
+        return XR_ERROR_VALIDATION_FAILURE;
+
+    properties->systemId = HUSK_XR_SYSTEM_ID;
+    properties->vendorId = 0x4855u;
+    snprintf(properties->systemName, sizeof(properties->systemName),
+             "Husk iPhone VR");
+    properties->graphicsProperties.maxSwapchainImageWidth = 4096;
+    properties->graphicsProperties.maxSwapchainImageHeight = 4096;
+    properties->graphicsProperties.maxLayerCount = 16;
+    /* ARKit world tracking is the intended provider; runtime activation is separate. */
+    properties->trackingProperties.orientationTracking = XR_TRUE;
+    properties->trackingProperties.positionTracking = XR_TRUE;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrEnumerateViewConfigurations(
+    XrInstance instance, XrSystemId systemId, uint32_t capacity,
+    uint32_t *count, XrViewConfigurationType *types)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (systemId != HUSK_XR_SYSTEM_ID) return XR_ERROR_SYSTEM_INVALID;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    *count = 1;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < 1) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!types) return XR_ERROR_VALIDATION_FAILURE;
+    types[0] = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrGetViewConfigurationProperties(
+    XrInstance instance, XrSystemId systemId,
+    XrViewConfigurationType viewConfigurationType,
+    XrViewConfigurationProperties *properties)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (systemId != HUSK_XR_SYSTEM_ID) return XR_ERROR_SYSTEM_INVALID;
+    if (!properties ||
+        properties->type != XR_TYPE_VIEW_CONFIGURATION_PROPERTIES)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+        return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    properties->viewConfigurationType = viewConfigurationType;
+    properties->fovMutable = XR_FALSE;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrEnumerateViewConfigurationViews(
+    XrInstance instance, XrSystemId systemId,
+    XrViewConfigurationType viewConfigurationType, uint32_t capacity,
+    uint32_t *count, XrViewConfigurationView *views)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (systemId != HUSK_XR_SYSTEM_ID) return XR_ERROR_SYSTEM_INVALID;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    if (viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+        return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    *count = 2;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < 2) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!views) return XR_ERROR_VALIDATION_FAILURE;
+    for (uint32_t eye = 0; eye < 2; ++eye) {
+        if (views[eye].type != XR_TYPE_VIEW_CONFIGURATION_VIEW)
+            return XR_ERROR_VALIDATION_FAILURE;
+        views[eye].recommendedImageRectWidth = HUSK_XR_EYE_WIDTH;
+        views[eye].recommendedImageRectHeight = HUSK_XR_EYE_HEIGHT;
+        views[eye].maxImageRectWidth = 2048;
+        views[eye].maxImageRectHeight = 2048;
+        views[eye].recommendedSwapchainSampleCount = 1;
+        views[eye].maxSwapchainSampleCount = 1;
+    }
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL oxrEnumerateEnvironmentBlendModes(
+    XrInstance instance, XrSystemId systemId,
+    XrViewConfigurationType viewConfigurationType, uint32_t capacity,
+    uint32_t *count, XrEnvironmentBlendMode *modes)
+{
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (systemId != HUSK_XR_SYSTEM_ID) return XR_ERROR_SYSTEM_INVALID;
+    if (!count) return XR_ERROR_VALIDATION_FAILURE;
+    if (viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+        return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    *count = 1;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < 1) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!modes) return XR_ERROR_VALIDATION_FAILURE;
+    modes[0] = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    return XR_SUCCESS;
+}
+
+/*
+ * The graphics binding is intentionally not accepted yet. The runtime does
+ * not advertise XR_KHR_vulkan_enable/enable2 or XR_KHR_opengl_es_enable until
+ * it can allocate real guest swapchain images and present submitted layers.
+ */
+static XrResult XRAPI_CALL oxrCreateSession(
+    XrInstance instance, const XrSessionCreateInfo *createInfo,
+    XrSession *session)
+{
+    (void)session;
+    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!createInfo || !session ||
+        createInfo->type != XR_TYPE_SESSION_CREATE_INFO)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (createInfo->systemId != HUSK_XR_SYSTEM_ID)
+        return XR_ERROR_SYSTEM_INVALID;
+    return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+}
+
+static PFN_xrVoidFunction find_proc(const char *name)
+{
+#define HUSK_XR_PROC(n, f) if (strcmp(name, n) == 0) return (PFN_xrVoidFunction)(f)
+    HUSK_XR_PROC("xrGetInstanceProcAddr", oxrGetInstanceProcAddr);
+    HUSK_XR_PROC("xrEnumerateInstanceVersion", oxrEnumerateInstanceVersion);
+    HUSK_XR_PROC("xrEnumerateInstanceExtensionProperties", oxrEnumerateInstanceExtensionProperties);
+    HUSK_XR_PROC("xrEnumerateApiLayerProperties", oxrEnumerateApiLayerProperties);
+    HUSK_XR_PROC("xrCreateInstance", oxrCreateInstance);
+    HUSK_XR_PROC("xrDestroyInstance", oxrDestroyInstance);
+    HUSK_XR_PROC("xrGetInstanceProperties", oxrGetInstanceProperties);
+    HUSK_XR_PROC("xrGetSystem", oxrGetSystem);
+    HUSK_XR_PROC("xrGetSystemProperties", oxrGetSystemProperties);
+    HUSK_XR_PROC("xrEnumerateViewConfigurations", oxrEnumerateViewConfigurations);
+    HUSK_XR_PROC("xrGetViewConfigurationProperties", oxrGetViewConfigurationProperties);
+    HUSK_XR_PROC("xrEnumerateViewConfigurationViews", oxrEnumerateViewConfigurationViews);
+    HUSK_XR_PROC("xrEnumerateEnvironmentBlendModes", oxrEnumerateEnvironmentBlendModes);
+    HUSK_XR_PROC("xrCreateSession", oxrCreateSession);
+#undef HUSK_XR_PROC
+    return NULL;
+}
+
+static XrResult XRAPI_CALL oxrGetInstanceProcAddr(
+    XrInstance instance, const char *name, PFN_xrVoidFunction *function)
+{
+    if (!name || !function) return XR_ERROR_VALIDATION_FAILURE;
+    *function = NULL;
+    if (strcmp(name, "xrGetInstanceProcAddr") != 0 &&
+        strcmp(name, "xrEnumerateInstanceVersion") != 0 &&
+        strcmp(name, "xrEnumerateInstanceExtensionProperties") != 0 &&
+        strcmp(name, "xrEnumerateApiLayerProperties") != 0 &&
+        strcmp(name, "xrCreateInstance") != 0 && !valid_instance(instance))
+        return XR_ERROR_HANDLE_INVALID;
+
+    PFN_xrVoidFunction found = find_proc(name);
+    if (!found) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    *function = found;
+    return XR_SUCCESS;
+}
+
+static void install_interposes(void)
+{
+    static const struct { const char *name; PFN_xrVoidFunction fn; } entries[] = {
+        { "xrGetInstanceProcAddr", (PFN_xrVoidFunction)oxrGetInstanceProcAddr },
+        { "xrEnumerateInstanceVersion", (PFN_xrVoidFunction)oxrEnumerateInstanceVersion },
+        { "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction)oxrEnumerateInstanceExtensionProperties },
+        { "xrEnumerateApiLayerProperties", (PFN_xrVoidFunction)oxrEnumerateApiLayerProperties },
+        { "xrCreateInstance", (PFN_xrVoidFunction)oxrCreateInstance },
+        { "xrDestroyInstance", (PFN_xrVoidFunction)oxrDestroyInstance },
+        { "xrGetInstanceProperties", (PFN_xrVoidFunction)oxrGetInstanceProperties },
+        { "xrGetSystem", (PFN_xrVoidFunction)oxrGetSystem },
+        { "xrGetSystemProperties", (PFN_xrVoidFunction)oxrGetSystemProperties },
+        { "xrEnumerateViewConfigurations", (PFN_xrVoidFunction)oxrEnumerateViewConfigurations },
+        { "xrGetViewConfigurationProperties", (PFN_xrVoidFunction)oxrGetViewConfigurationProperties },
+        { "xrEnumerateViewConfigurationViews", (PFN_xrVoidFunction)oxrEnumerateViewConfigurationViews },
+        { "xrEnumerateEnvironmentBlendModes", (PFN_xrVoidFunction)oxrEnumerateEnvironmentBlendModes },
+        { "xrCreateSession", (PFN_xrVoidFunction)oxrCreateSession },
+    };
+    for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i)
+        tl_ld_interpose(entries[i].name, (void *)entries[i].fn);
+}
+
+void husk_xr_openxr_install(void)
+{
+    pthread_once(&g_install_once, install_interposes);
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrNegotiateLoaderRuntimeInterface(
+    const XrNegotiateLoaderInfo *loaderInfo,
+    XrNegotiateRuntimeRequest *runtimeRequest)
+{
+    if (!loaderInfo || !runtimeRequest ||
+        loaderInfo->structType != XR_LOADER_INTERFACE_STRUCT_LOADER_INFO ||
+        runtimeRequest->structType != XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST ||
+        loaderInfo->structVersion != XR_LOADER_INFO_STRUCT_VERSION ||
+        runtimeRequest->structVersion != XR_RUNTIME_INFO_STRUCT_VERSION ||
+        loaderInfo->structSize < sizeof(*loaderInfo) ||
+        runtimeRequest->structSize < sizeof(*runtimeRequest))
+        return XR_ERROR_INITIALIZATION_FAILED;
+    if (loaderInfo->minInterfaceVersion > XR_CURRENT_LOADER_RUNTIME_VERSION ||
+        loaderInfo->maxInterfaceVersion < XR_CURRENT_LOADER_RUNTIME_VERSION)
+        return XR_ERROR_INITIALIZATION_FAILED;
+    if (loaderInfo->minApiVersion > XR_API_VERSION_1_0 ||
+        loaderInfo->maxApiVersion < XR_API_VERSION_1_0)
+        return XR_ERROR_API_VERSION_UNSUPPORTED;
+
+    runtimeRequest->runtimeInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION;
+    runtimeRequest->runtimeApiVersion = XR_API_VERSION_1_0;
+    runtimeRequest->getInstanceProcAddr = oxrGetInstanceProcAddr;
+    return XR_SUCCESS;
+}
