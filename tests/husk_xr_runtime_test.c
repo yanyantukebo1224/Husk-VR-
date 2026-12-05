@@ -36,6 +36,13 @@ int main(void)
     assert(snapshot.controllers[2].left_stick[0] > 0.09f);
     assert(snapshot.controllers[2].right_stick[1] < -0.39f);
     assert(snapshot.controllers[2].triggers[1] > 0.59f);
+    husk_xr_controller_pose_update(2, 987654322u, 0.4f, 0.5f, -0.6f,
+                                  0.0f, 0.7071f, 0.0f, 0.7071f, true);
+    assert(husk_xr_controller_copy(2, &snapshot.controllers[2]));
+    assert(snapshot.controllers[2].pose_valid);
+    assert(snapshot.controllers[2].position[0] > 0.39f);
+    assert(snapshot.controllers[2].orientation_xyzw[1] > 0.70f);
+
 
     /* 3D pinch drag lifecycle: begin, anchored movement, release, loss cancellation. */
     HuskXRDragState drag;
