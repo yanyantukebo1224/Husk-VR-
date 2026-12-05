@@ -5,6 +5,7 @@
 #include "husk-openxr-gles.h"
 #include "../vr-runtime/husk_xr_runtime.h"
 #include <assert.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -202,8 +203,59 @@ int main(void)
     strcpy(ci.applicationInfo.engineName, "test");
     ci.enabledExtensionCount = 2;
     ci.enabledExtensionNames = enabled_extensions;
+
     XrInstance instance = XR_NULL_HANDLE;
     assert(create_instance(&ci, &instance) == XR_SUCCESS);
+
+    /* Create a minimal action map before session start. */
+    PFN_xrStringToPath string_to_path = NULL;
+    PFN_xrCreateActionSet create_action_set = NULL;
+    PFN_xrCreateAction create_action = NULL;
+    PFN_xrSuggestInteractionProfileBindings suggest_bindings = NULL;
+    assert(gipa(instance, "xrStringToPath", (PFN_xrVoidFunction *)&string_to_path) == XR_SUCCESS);
+    assert(gipa(instance, "xrCreateActionSet", (PFN_xrVoidFunction *)&create_action_set) == XR_SUCCESS);
+    assert(gipa(instance, "xrCreateAction", (PFN_xrVoidFunction *)&create_action) == XR_SUCCESS);
+    assert(gipa(instance, "xrSuggestInteractionProfileBindings",
+                (PFN_xrVoidFunction *)&suggest_bindings) == XR_SUCCESS);
+    XrPath left_path=0,right_path=0,profile_path=0,select_path=0,stick_path=0;
+    assert(string_to_path(instance,"/user/hand/left",&left_path)==XR_SUCCESS);
+    assert(string_to_path(instance,"/user/hand/right",&right_path)==XR_SUCCESS);
+    assert(string_to_path(instance,"/interaction_profiles/khr/simple_controller",&profile_path)==XR_SUCCESS);
+    assert(string_to_path(instance,"/user/hand/left/input/select/click",&select_path)==XR_SUCCESS);
+    assert(string_to_path(instance,"/user/hand/left/input/thumbstick",&stick_path)==XR_SUCCESS);
+    XrActionSetCreateInfo action_set_info={0};
+    action_set_info.type=XR_TYPE_ACTION_SET_CREATE_INFO;
+    strcpy(action_set_info.actionSetName,"gameplay");
+    strcpy(action_set_info.localizedActionSetName,"Gameplay");
+    XrActionSet action_set=XR_NULL_HANDLE;
+    assert(create_action_set(instance,&action_set_info,&action_set)==XR_SUCCESS);
+    XrPath subactions[2]={left_path,right_path};
+    XrActionCreateInfo action_info={0};
+    action_info.type=XR_TYPE_ACTION_CREATE_INFO;
+    strcpy(action_info.actionName,"select");
+    strcpy(action_info.localizedActionName,"Select");
+    action_info.actionType=XR_ACTION_TYPE_BOOLEAN_INPUT;
+    action_info.countSubactionPaths=2;
+    action_info.subactionPaths=subactions;
+    XrAction select_action=XR_NULL_HANDLE;
+    assert(create_action(action_set,&action_info,&select_action)==XR_SUCCESS);
+    strcpy(action_info.actionName,"move");
+    strcpy(action_info.localizedActionName,"Move");
+    action_info.actionType=XR_ACTION_TYPE_VECTOR2F_INPUT;
+    XrAction move_action=XR_NULL_HANDLE;
+    assert(create_action(action_set,&action_info,&move_action)==XR_SUCCESS);
+    strcpy(action_info.actionName,"hand_pose");
+    strcpy(action_info.localizedActionName,"Hand Pose");
+    action_info.actionType=XR_ACTION_TYPE_POSE_INPUT;
+    XrAction pose_action=XR_NULL_HANDLE;
+    assert(create_action(action_set,&action_info,&pose_action)==XR_SUCCESS);
+    XrActionSuggestedBinding suggested[2]={{select_action,select_path},{move_action,stick_path}};
+    XrInteractionProfileSuggestedBinding profile={0};
+    profile.type=XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+    profile.interactionProfile=profile_path;
+    profile.countSuggestedBindings=2;
+    profile.suggestedBindings=suggested;
+    assert(suggest_bindings(instance,&profile)==XR_SUCCESS);
     assert(instance != XR_NULL_HANDLE);
 
     PFN_xrGetInstanceProperties get_props = NULL;
@@ -259,7 +311,16 @@ int main(void)
     binding.context = fake_context;
     si.next = &binding;
     assert(create_session(instance, &si, &session) == XR_SUCCESS);
+
     assert(session != XR_NULL_HANDLE);
+    PFN_xrAttachSessionActionSets attach_action_sets=NULL;
+    assert(gipa(instance,"xrAttachSessionActionSets",
+                (PFN_xrVoidFunction *)&attach_action_sets)==XR_SUCCESS);
+    XrSessionActionSetsAttachInfo attach_info={0};
+    attach_info.type=XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO;
+    attach_info.countActionSets=1;
+    attach_info.actionSets=&action_set;
+    assert(attach_action_sets(session,&attach_info)==XR_SUCCESS);
 
     PFN_xrVoidFunction proc = NULL;
     assert(gipa(instance, "xrPollEvent", &proc) == XR_SUCCESS);
@@ -293,7 +354,53 @@ int main(void)
         (XrResult (*)(XrSession, const XrFrameBeginInfo *))proc;
     XrFrameBeginInfo frame_begin = {0};
     frame_begin.type = XR_TYPE_FRAME_BEGIN_INFO;
+
     assert(begin_frame(session, &frame_begin) == XR_SUCCESS);
+    PFN_xrSyncActions sync_actions=NULL;
+    PFN_xrGetActionStateBoolean get_bool=NULL;
+    PFN_xrGetActionStateVector2f get_vec2=NULL;
+    PFN_xrGetActionStatePose get_pose=NULL;
+    PFN_xrCreateActionSpace create_action_space=NULL;
+    assert(gipa(instance,"xrSyncActions",(PFN_xrVoidFunction *)&sync_actions)==XR_SUCCESS);
+    assert(gipa(instance,"xrGetActionStateBoolean",(PFN_xrVoidFunction *)&get_bool)==XR_SUCCESS);
+    assert(gipa(instance,"xrGetActionStateVector2f",(PFN_xrVoidFunction *)&get_vec2)==XR_SUCCESS);
+    assert(gipa(instance,"xrGetActionStatePose",(PFN_xrVoidFunction *)&get_pose)==XR_SUCCESS);
+    assert(gipa(instance,"xrCreateActionSpace",(PFN_xrVoidFunction *)&create_action_space)==XR_SUCCESS);
+    XrActiveActionSet active_set={action_set,XR_NULL_PATH};
+    XrActionsSyncInfo sync_info={0};
+    sync_info.type=XR_TYPE_ACTIONS_SYNC_INFO;
+    sync_info.countActiveActionSets=1;
+    sync_info.activeActionSets=&active_set;
+    assert(sync_actions(session,&sync_info)==XR_SUCCESS);
+    husk_xr_tracking_set_hand_active(0,true);
+    husk_xr_tracking_publish_joint(0,XR_HAND_JOINT_PALM_EXT,0.10f,0.20f,-0.30f,0.9f,true);
+    husk_xr_tracking_publish_pinch(0,true,0.9f,0.11f,0.21f,-0.31f,true);
+    husk_xr_controller_update(0,123,true,1u,0.25f,-0.5f,0.75f,-0.25f,0.1f,0.2f);
+    XrActionStateGetInfo state_info={0};
+    state_info.type=XR_TYPE_ACTION_STATE_GET_INFO;
+    state_info.action=select_action;
+    state_info.subactionPath=left_path;
+    XrActionStateBoolean bool_state={0};
+    bool_state.type=XR_TYPE_ACTION_STATE_BOOLEAN;
+    assert(get_bool(session,&state_info,&bool_state)==XR_SUCCESS);
+    assert(bool_state.isActive==XR_TRUE && bool_state.currentState==XR_TRUE);
+    state_info.action=move_action;
+    XrActionStateVector2f vec_state={0};
+    vec_state.type=XR_TYPE_ACTION_STATE_VECTOR2F;
+    assert(get_vec2(session,&state_info,&vec_state)==XR_SUCCESS);
+    assert(vec_state.isActive==XR_TRUE && vec_state.currentState.x==0.25f &&
+           vec_state.currentState.y==-0.5f);
+    state_info.action=pose_action;
+    XrActionStatePose pose_state={0};
+    pose_state.type=XR_TYPE_ACTION_STATE_POSE;
+    assert(get_pose(session,&state_info,&pose_state)==XR_SUCCESS && pose_state.isActive==XR_TRUE);
+    XrActionSpaceCreateInfo action_space_info={0};
+    action_space_info.type=XR_TYPE_ACTION_SPACE_CREATE_INFO;
+    action_space_info.action=pose_action;
+    action_space_info.subactionPath=left_path;
+    action_space_info.poseInActionSpace.orientation.w=1.0f;
+    XrSpace hand_space=XR_NULL_HANDLE;
+    assert(create_action_space(session,&action_space_info,&hand_space)==XR_SUCCESS);
 
     assert(gipa(instance, "xrCreateReferenceSpace", &proc) == XR_SUCCESS);
     XrResult (*create_space)(XrSession, const XrReferenceSpaceCreateInfo *, XrSpace *) =
@@ -356,7 +463,14 @@ int main(void)
     views[0].type = XR_TYPE_VIEW;
     views[1].type = XR_TYPE_VIEW;
     uint32_t located = 0;
+
     assert(locate_views(session, &locate_info, &view_state, 2, &located, views) == XR_SUCCESS);
+    XrSpaceLocation hand_space_location={0};
+    hand_space_location.type=XR_TYPE_SPACE_LOCATION;
+    assert(((XrResult (*)(XrSpace,XrSpace,XrTime,XrSpaceLocation *))hook("xrLocateSpace"))(
+        hand_space,space,frame_state.predictedDisplayTime,&hand_space_location)==XR_SUCCESS);
+    assert((hand_space_location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)!=0);
+    assert(fabsf(hand_space_location.pose.position.x-0.10f)<0.0001f);
     assert(located == 2);
     assert(views[0].pose.position.x < views[1].pose.position.x);
 
@@ -452,6 +566,7 @@ int main(void)
     assert(gipa(instance, "xrDestroySpace", &proc) == XR_SUCCESS);
     XrResult (*destroy_space)(XrSpace) = (XrResult (*)(XrSpace))proc;
     assert(destroy_hand_tracker(left_tracker) == XR_SUCCESS);
+    assert(destroy_space(hand_space) == XR_SUCCESS);
     assert(destroy_space(space) == XR_SUCCESS);
 
     assert(gipa(instance, "xrEndSession", &proc) == XR_SUCCESS);
@@ -459,7 +574,16 @@ int main(void)
     assert(end_session(session) == XR_SUCCESS);
     assert(gipa(instance, "xrDestroySession", &proc) == XR_SUCCESS);
     XrResult (*destroy_session)(XrSession) = (XrResult (*)(XrSession))proc;
+
     assert(destroy_session(session) == XR_SUCCESS);
+    PFN_xrDestroyAction destroy_action=NULL;
+    PFN_xrDestroyActionSet destroy_action_set=NULL;
+    assert(gipa(instance,"xrDestroyAction",(PFN_xrVoidFunction *)&destroy_action)==XR_SUCCESS);
+    assert(gipa(instance,"xrDestroyActionSet",(PFN_xrVoidFunction *)&destroy_action_set)==XR_SUCCESS);
+    assert(destroy_action(select_action)==XR_SUCCESS);
+    assert(destroy_action(move_action)==XR_SUCCESS);
+    assert(destroy_action(pose_action)==XR_SUCCESS);
+    assert(destroy_action_set(action_set)==XR_SUCCESS);
 
     assert(gipa(instance, "xrDefinitelyNotSupported", &(PFN_xrVoidFunction){0}) ==
            XR_ERROR_FUNCTION_UNSUPPORTED);
