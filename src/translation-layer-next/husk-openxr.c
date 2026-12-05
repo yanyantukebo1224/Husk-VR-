@@ -140,6 +140,7 @@ static XrResult XRAPI_CALL oxrCreateInstance(
         } else if (strcmp(name, XR_KHR_LOADER_INIT_ANDROID_EXTENSION_NAME) == 0) {
             /* Loader init is intercepted below; it is a no-op on the iOS host. */
         } else {
+            fprintf(stderr, "[HuskXR] xrCreateInstance rejected unsupported extension: %s\\n", name);
             return XR_ERROR_EXTENSION_NOT_PRESENT;
         }
     }
@@ -152,8 +153,10 @@ static XrResult XRAPI_CALL oxrCreateInstance(
             android_create_info_seen = true;
         }
     }
-    if (android_create_instance_enabled && !android_create_info_seen)
+    if (android_create_instance_enabled && !android_create_info_seen) {
+        fprintf(stderr, "[HuskXR] xrCreateInstance missing XrInstanceCreateInfoAndroidKHR\\n");
         return XR_ERROR_VALIDATION_FAILURE;
+    }
 
     pthread_mutex_lock(&g_lock);
     if (g_instance) {
@@ -172,6 +175,9 @@ static XrResult XRAPI_CALL oxrCreateInstance(
     husk_xr_gles_set_instance_enabled((XrInstance)h, gles_enabled);
     husk_xr_gles_set_hand_tracking_enabled((XrInstance)h, hand_tracking_enabled);
     husk_xr_gles_set_hand_interaction_enabled((XrInstance)h, hand_interaction_enabled);
+    fprintf(stderr, "[HuskXR] xrCreateInstance accepted (GLES=%d hands=%d interaction=%d Android=%d)\\n",
+            gles_enabled, hand_tracking_enabled, hand_interaction_enabled,
+            android_create_instance_enabled);
     return XR_SUCCESS;
 }
 
@@ -335,7 +341,9 @@ static XrResult XRAPI_CALL oxrCreateSession(
     XrSession *session)
 {
     if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
-    return husk_xr_gles_create_session(instance, createInfo, session);
+    XrResult result = husk_xr_gles_create_session(instance, createInfo, session);
+    fprintf(stderr, "[HuskXR] xrCreateSession result=%d\\n", (int)result);
+    return result;
 }
 
 /* XR_KHR_loader_init_android is normally handled by Android's OpenXR
@@ -347,8 +355,11 @@ static XrResult XRAPI_CALL oxrInitializeLoaderKHR(
     const XrLoaderInitInfoAndroidKHR *loaderInitInfo)
 {
     if (!loaderInitInfo ||
-        loaderInitInfo->type != XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR)
+        loaderInitInfo->type != XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR) {
+        fprintf(stderr, "[HuskXR] xrInitializeLoaderKHR rejected invalid init structure\\n");
         return XR_ERROR_VALIDATION_FAILURE;
+    }
+    fprintf(stderr, "[HuskXR] xrInitializeLoaderKHR Android compatibility shim active\\n");
     return XR_SUCCESS;
 }
 
