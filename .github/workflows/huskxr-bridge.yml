@@ -48,6 +48,8 @@ jobs:
             src/app/Husk/HuskGamepad.swift
 
   ios-ipa:
+    # Only run the expensive full build for commits explicitly marked for IPA.
+    if: contains(github.event.head_commit.message, '[build-ipa]')
     # Run the repository's macOS build pipeline for the latest VR runtime
     # sources. The resulting IPA is sideloadable and intentionally omits only
     # the optional PS4 module, whose separate source trees are not in this repo.
