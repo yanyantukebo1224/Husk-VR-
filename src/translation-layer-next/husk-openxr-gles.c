@@ -72,7 +72,7 @@ typedef struct HuskXrGlesSwapchain {
     XrSwapchainUsageFlags usage;
     HGLuint images[HUSK_XR_GLES_IMAGE_COUNT];
     uint32_t next_image, acquired_image, released_image;
-    bool images_created, acquired, has_released;
+    bool images_created, acquired, waited, has_released;
 } HuskXrGlesSwapchain;
 
 typedef struct HuskXrGlesSpace {
@@ -272,6 +272,14 @@ bool husk_xr_gles_has_session(XrInstance instance)
     bool result = g_session && g_session->instance == instance;
     pthread_mutex_unlock(&g_gles_lock);
     return result;
+}
+
+bool husk_xr_gles_instance_enabled(XrInstance instance)
+{
+    pthread_mutex_lock(&g_gles_lock);
+    bool enabled = instance && g_enabled_instance == instance;
+    pthread_mutex_unlock(&g_gles_lock);
+    return enabled;
 }
 
 XrResult husk_xr_gles_create_session(XrInstance instance,
@@ -619,6 +627,7 @@ static XrResult XRAPI_CALL glesAcquireSwapchainImage(XrSwapchain swapchain,
     if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
     if (!index) return XR_ERROR_VALIDATION_FAILURE;
     if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
+    if (!sc->images_created) return XR_ERROR_CALL_ORDER_INVALID;
     if (sc->acquired) return XR_ERROR_CALL_ORDER_INVALID;
     sc->acquired_image = sc->next_image;
     sc->next_image = (sc->next_image + 1) % HUSK_XR_GLES_IMAGE_COUNT;
@@ -633,7 +642,9 @@ static XrResult XRAPI_CALL glesWaitSwapchainImage(XrSwapchain swapchain,
     (void)info;
     HuskXrGlesSwapchain *sc = NULL;
     if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
-    return sc->acquired ? XR_SUCCESS : XR_ERROR_CALL_ORDER_INVALID;
+    if (!sc->acquired) return XR_ERROR_CALL_ORDER_INVALID;
+    sc->waited = true;
+    return XR_SUCCESS;
 }
 
 static XrResult XRAPI_CALL glesReleaseSwapchainImage(XrSwapchain swapchain,
@@ -642,16 +653,17 @@ static XrResult XRAPI_CALL glesReleaseSwapchainImage(XrSwapchain swapchain,
     (void)info;
     HuskXrGlesSwapchain *sc = NULL;
     if (!valid_swapchain(swapchain, &sc)) return XR_ERROR_HANDLE_INVALID;
-    if (!sc->acquired) return XR_ERROR_CALL_ORDER_INVALID;
+    if (!sc->acquired || !sc->waited) return XR_ERROR_CALL_ORDER_INVALID;
     sc->released_image = sc->acquired_image;
     sc->has_released = true;
     sc->acquired = false;
+    sc->waited = false;
     return XR_SUCCESS;
 }
 
-static HGLuint g_compositor_program;
-static HGLint g_compositor_rect, g_compositor_texture, g_compositor_layer;
-static HGLint g_compositor_array_mode;
+static HGLuint g_compositor_program, g_compositor_array_program;
+static HGLint g_compositor_rect, g_compositor_texture;
+static HGLint g_compositor_array_rect, g_compositor_array_texture, g_compositor_layer;
 static bool g_compositor_ready;
 
 static bool build_compositor(void)
@@ -691,20 +703,17 @@ static bool build_compositor(void)
     if (!ok) return false;
     g_compositor_rect = G.GetUniformLocation(g_compositor_program, "uRect");
     g_compositor_texture = G.GetUniformLocation(g_compositor_program, "uTex");
-    G.DeleteShader(f);
 
-    /* The array shader uses the same vertex stage and its own program. */
-    static HGLuint array_program;
-    if (!array_program) {
-        array_program = G.CreateProgram();
-        G.AttachShader(array_program, v); G.AttachShader(array_program, fa);
-        G.LinkProgram(array_program);
-        G.GetProgramiv(array_program, HGL_LINK_STATUS, &ok);
-        if (!ok) return false;
-    }
-    g_compositor_layer = G.GetUniformLocation(array_program, "uLayer");
-    g_compositor_array_mode = (HGLint)array_program;
-    G.DeleteShader(v); G.DeleteShader(fa);
+    g_compositor_array_program = G.CreateProgram();
+    G.AttachShader(g_compositor_array_program, v); G.AttachShader(g_compositor_array_program, fa);
+    G.LinkProgram(g_compositor_array_program);
+    G.GetProgramiv(g_compositor_array_program, HGL_LINK_STATUS, &ok);
+    if (!ok) return false;
+    g_compositor_array_rect = G.GetUniformLocation(g_compositor_array_program, "uRect");
+    g_compositor_array_texture = G.GetUniformLocation(g_compositor_array_program, "uTex");
+    g_compositor_layer = G.GetUniformLocation(g_compositor_array_program, "uLayer");
+
+    G.DeleteShader(v); G.DeleteShader(f); G.DeleteShader(fa);
     g_compositor_ready = true;
     return true;
 }
@@ -755,10 +764,12 @@ static bool composite_projection(const XrCompositionLayerProjection *projection)
         }
         bool array = sc->array_size > 1;
         HGLenum target = array ? HGL_TEXTURE_2D_ARRAY : HGL_TEXTURE_2D;
-        HGLuint program = array ? (HGLuint)g_compositor_array_mode : g_compositor_program;
+        HGLuint program = array ? g_compositor_array_program : g_compositor_program;
+        HGLint rect_location = array ? g_compositor_array_rect : g_compositor_rect;
+        HGLint texture_location = array ? g_compositor_array_texture : g_compositor_texture;
         G.UseProgram(program);
         G.BindTexture(target, sc->images[sc->released_image]);
-        G.Uniform1i(g_compositor_texture, 0);
+        G.Uniform1i(texture_location, 0);
         if (array) G.Uniform1f(g_compositor_layer, (float)view->subImage.imageArrayIndex);
 
         const XrRect2Di *rect = &view->subImage.imageRect;
@@ -766,9 +777,9 @@ static bool composite_projection(const XrCompositionLayerProjection *projection)
         float y = (float)rect->offset.y / (float)sc->height;
         float w = rect->extent.width ? (float)rect->extent.width / (float)sc->width : 1.0f;
         float h = rect->extent.height ? (float)rect->extent.height / (float)sc->height : 1.0f;
-        G.Uniform4f(g_compositor_rect, x, y, w, h);
-        G.Viewport(eye == 0 ? 0 : st.viewport[2] / 2, 0,
-                   st.viewport[2] / 2, st.viewport[3]);
+        G.Uniform4f(rect_location, x, y, w, h);
+        G.Viewport(st.viewport[0] + (eye == 0 ? 0 : st.viewport[2] / 2),
+                   st.viewport[1], st.viewport[2] / 2, st.viewport[3]);
         G.DrawArrays(HGL_TRIANGLE_STRIP, 0, 4);
     }
 
@@ -788,7 +799,8 @@ static XrResult XRAPI_CALL glesEndFrame(XrSession session,
     const XrFrameEndInfo *endInfo)
 {
     if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
-    if (!endInfo || endInfo->type != XR_TYPE_FRAME_END_INFO)
+    if (!endInfo || endInfo->type != XR_TYPE_FRAME_END_INFO ||
+        (endInfo->layerCount && !endInfo->layers))
         return XR_ERROR_VALIDATION_FAILURE;
     if (!g_session->running) return XR_ERROR_SESSION_NOT_RUNNING;
     if (!g_session->frame_begun || !g_session->frame_waited)
@@ -951,7 +963,8 @@ static XrResult XRAPI_CALL glesGetOpenGLESGraphicsRequirementsKHR(
     XrInstance instance, XrSystemId systemId,
     HuskXrGraphicsRequirementsOpenGLESKHR *requirements)
 {
-    if (!instance || !requirements ||
+    if (!husk_xr_gles_instance_enabled(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!requirements ||
         requirements->type != HUSK_XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR)
         return XR_ERROR_VALIDATION_FAILURE;
     if (systemId != 1) return XR_ERROR_SYSTEM_INVALID;
