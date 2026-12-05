@@ -465,6 +465,8 @@ int main(void)
     uint32_t located = 0;
 
     assert(locate_views(session, &locate_info, &view_state, 2, &located, views) == XR_SUCCESS);
+    husk_xr_tracking_set_hand_active(0,true);
+    husk_xr_tracking_publish_joint(0,XR_HAND_JOINT_PALM_EXT,0.10f,0.20f,-0.30f,0.9f,true);
     XrSpaceLocation hand_space_location={0};
     hand_space_location.type=XR_TYPE_SPACE_LOCATION;
     assert(((XrResult (*)(XrSpace,XrSpace,XrTime,XrSpaceLocation *))hook("xrLocateSpace"))(
