@@ -193,6 +193,15 @@ static XrResult XRAPI_CALL oxrGetSystemProperties(
     /* ARKit world tracking is the intended provider; runtime activation is separate. */
     properties->trackingProperties.orientationTracking = XR_TRUE;
     properties->trackingProperties.positionTracking = XR_TRUE;
+    for (XrBaseOutStructure *node = (XrBaseOutStructure *)properties->next;
+         node; node = node->next) {
+        if (node->type == XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT) {
+            XrSystemHandTrackingPropertiesEXT *hand =
+                (XrSystemHandTrackingPropertiesEXT *)node;
+            hand->supportsHandTracking =
+                husk_xr_gles_hand_tracking_enabled(instance) ? XR_TRUE : XR_FALSE;
+        }
+    }
     return XR_SUCCESS;
 }
 
