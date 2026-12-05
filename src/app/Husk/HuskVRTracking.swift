@@ -78,6 +78,8 @@ final class HuskVRTracking: NSObject, ObservableObject {
     self.publishHands(self.request.results ?? [],frame:frame)
    }catch{
     husk_xr_tracking_begin_hand_frame()
+    husk_xr_tracking_publish_pinch(0,false,0,0,0,0,false)
+    husk_xr_tracking_publish_pinch(1,false,0,0,0,0,false)
     husk_xr_tracking_set_hand_active(0,false)
     husk_xr_tracking_set_hand_active(1,false)
    }
