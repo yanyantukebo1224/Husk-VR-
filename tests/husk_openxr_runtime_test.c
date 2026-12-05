@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #define XR_NO_PROTOTYPES 1
 #include "openxr/openxr.h"
+#define XR_USE_PLATFORM_ANDROID 1
+#include "openxr/openxr_platform.h"
+#undef XR_USE_PLATFORM_ANDROID
 #include "openxr/openxr_loader_negotiation.h"
 #include "husk-openxr-gles.h"
 #include "../vr-runtime/husk_xr_runtime.h"
