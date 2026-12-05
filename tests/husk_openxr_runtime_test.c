@@ -423,6 +423,7 @@ int main(void)
     husk_xr_controller_update(0,124,false,0,0,0,0,0,0,0);
     assert(get_float(session,&state_info,&float_state)==XR_SUCCESS);
     assert(float_state.isActive==XR_TRUE && float_state.currentState==0.9f);
+    husk_xr_controller_update(0,125,true,1u,0.25f,-0.5f,0.75f,-0.25f,0.1f,0.2f);
     state_info.action=move_action;
     XrActionStateVector2f vec_state={0};
     vec_state.type=XR_TYPE_ACTION_STATE_VECTOR2F;
