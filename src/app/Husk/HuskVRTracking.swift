@@ -159,9 +159,11 @@ final class HuskVRTracking: NSObject, ObservableObject {
     let midpoint=(thumb+indexTip)*0.5
     husk_xr_tracking_publish_pinch(Int32(hand),pinchActive,strength,
                                    midpoint.x,midpoint.y,midpoint.z,true)
+    husk_xr_drag_update(Int32(hand),pinchActive,midpoint.x,midpoint.y,midpoint.z,true)
    } else {
     lastPinchActive[hand]=false
     husk_xr_tracking_publish_pinch(Int32(hand),false,0,0,0,0,false)
+    husk_xr_drag_update(Int32(hand),false,0,0,0,false)
    }
 
    // Wrist and thumb have a direct 1:1 mapping to the OpenXR joint order.
@@ -204,6 +206,7 @@ final class HuskVRTracking: NSObject, ObservableObject {
   for hand in 0..<2 where !found[hand] {
    lastPinchActive[hand]=false
    husk_xr_tracking_publish_pinch(Int32(hand),false,0,0,0,0,false)
+   husk_xr_drag_update(Int32(hand),false,0,0,0,false)
   }
   husk_xr_tracking_set_hand_active(0,found[0])
   husk_xr_tracking_set_hand_active(1,found[1])
