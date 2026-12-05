@@ -48,8 +48,9 @@ jobs:
             src/app/Husk/HuskGamepad.swift
 
   ios-ipa:
-    # Run the repository's full, documented macOS build pipeline. This builds
-    # QEMU, ANGLE, the iOS app and a sideloadable IPA without a signing team.
+    # Run the repository's macOS build pipeline for the latest VR runtime
+    # sources. The resulting IPA is sideloadable and intentionally omits only
+    # the optional PS4 module, whose separate source trees are not in this repo.
     runs-on: macos-15
     timeout-minutes: 360
     steps:
