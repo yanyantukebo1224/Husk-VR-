@@ -37,6 +37,19 @@ int main(void)
     assert(snapshot.controllers[2].right_stick[1] < -0.39f);
     assert(snapshot.controllers[2].triggers[1] > 0.59f);
 
+    /* 3D pinch drag lifecycle: begin, anchored movement, release, loss cancellation. */
+    HuskXRDragState drag;
+    husk_xr_drag_update(0,true,1.0f,2.0f,3.0f,true);
+    assert(husk_xr_drag_copy(0,&drag) && drag.active && drag.began);
+    husk_xr_drag_update(0,true,1.25f,1.5f,3.5f,true);
+    assert(husk_xr_drag_copy(0,&drag) && drag.active);
+    assert(drag.delta[0]>0.24f && drag.delta[1]<-0.49f && drag.delta[2]>0.49f);
+    husk_xr_drag_update(0,false,1.25f,1.5f,3.5f,true);
+    assert(husk_xr_drag_copy(0,&drag) && !drag.active && drag.ended);
+    husk_xr_drag_update(1,true,0,0,0,true);
+    husk_xr_drag_update(1,false,0,0,0,false);
+    assert(husk_xr_drag_copy(1,&drag) && !drag.active && drag.cancelled);
+
     /* A missing hand in the next camera frame must not leak old joint data. */
     husk_xr_tracking_begin_hand_frame();
     assert(husk_xr_tracking_copy(&snapshot));
