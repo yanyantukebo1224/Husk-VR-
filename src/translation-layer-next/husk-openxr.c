@@ -363,7 +363,13 @@ static void install_interposes(void)
         "xrEnumerateSwapchainFormats", "xrCreateSwapchain", "xrDestroySwapchain",
         "xrEnumerateSwapchainImages", "xrAcquireSwapchainImage", "xrWaitSwapchainImage",
         "xrReleaseSwapchainImage", "xrEnumerateReferenceSpaces", "xrCreateReferenceSpace",
-        "xrDestroySpace", "xrLocateSpace", "xrGetOpenGLESGraphicsRequirementsKHR"
+        "xrDestroySpace", "xrLocateSpace", "xrGetOpenGLESGraphicsRequirementsKHR",
+        "xrStringToPath", "xrPathToString", "xrCreateActionSet", "xrDestroyActionSet",
+        "xrCreateAction", "xrDestroyAction", "xrSuggestInteractionProfileBindings",
+        "xrAttachSessionActionSets", "xrSyncActions", "xrGetActionStateBoolean",
+        "xrGetActionStateFloat", "xrGetActionStateVector2f", "xrGetActionStatePose",
+        "xrCreateActionSpace", "xrCreateHandTrackerEXT", "xrDestroyHandTrackerEXT",
+        "xrLocateHandJointsEXT"
     };
     for (size_t i = 0; i < sizeof(gles_names) / sizeof(gles_names[0]); ++i) {
         PFN_xrVoidFunction fn = husk_xr_gles_get_proc(gles_names[i]);
