@@ -290,6 +290,9 @@ static uint64_t monotonic_ns(void)
 }
 
 
+static bool valid_session(XrSession handle);
+static uint64_t monotonic_ns(void);
+
 static bool valid_action_set(XrActionSet handle, HuskXrGlesActionSet **out)
 {
     if (!handle) return false;
@@ -323,7 +326,7 @@ static const char *path_text(XrPath path)
 }
 static XrResult XRAPI_CALL glesStringToPath(XrInstance instance, const char *text, XrPath *out)
 {
-    if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!instance || !husk_xr_gles_instance_enabled(instance)) return XR_ERROR_HANDLE_INVALID;
     if (!text || !out || text[0] != '/' || strlen(text) >= XR_MAX_PATH_LENGTH)
         return XR_ERROR_PATH_FORMAT_INVALID;
     XrPath path = path_hash(text);
