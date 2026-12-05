@@ -40,19 +40,24 @@ verified QuestCraft or HandPhysicsLab implementation:
    not been connected to a dedicated full-screen stereo presentation surface
    or the native Metal stereo view.
 2. `XR_EXT_hand_tracking` is now enumerated and implemented for the default
-   26-joint set. Vision landmarks provide estimated world-space joint
-   positions. Joint orientation validity is intentionally left clear because
-   Vision's 2D landmarks do not provide measured 3D joint rotations.
+   26-joint set. Vision landmarks provide estimated world-space joint positions. Bone-axis
+   orientations are estimated from adjacent landmarks and exposed as approximate;
+   rotation around each bone axis remains ambiguous because Vision does not measure
+   full 3D joint rotations.
 3. Core OpenXR action-set/action creation, path conversion, binding suggestion,
    session attachment/sync, boolean/float/vector2f/pose state queries, and
    hand-palm action spaces are implemented. GameController button/stick/
    trigger state maps into actions; pinch can drive select-style actions.
-4. Joy-Con controller spatial pose and haptic output are not implemented.
-   A GameController device currently provides button/axis input only; it must
-   not be mistaken for a tracked 6DoF controller.
+4. Joy-Con pose fusion has an initial path: Vision supplies the held-hand translation
+   and GameController motion attitude supplies rotation, aligned to the ARKit world
+   frame at first sample. This is conditional on iOS exposing motion data and on a
+   matching hand remaining visible; controller-to-hand offset calibration and
+   haptic output remain outstanding.
 5. Pinch is estimated from Vision thumb-tip/index-tip distance with hysteresis.
-   Hand depth is estimated from apparent palm width and is not sensor-measured
-   or individually calibrated.
+   A host-side 3D drag state machine now tracks begin, anchored movement, release,
+   and cancellation on tracking loss. It is not yet wired to the guest's 2D pointer
+   or a game's world-object grab callback. Hand depth is estimated from apparent
+   palm width and is not sensor-measured or individually calibrated.
 6. Only VIEW and LOCAL reference spaces are supported. STAGE and additional
    reference-space extensions are not advertised.
 7. Vulkan extensions are not advertised. QuestCraft's established Light Thin
@@ -66,14 +71,15 @@ verified QuestCraft or HandPhysicsLab implementation:
 
 1. Connect the GLES compositor to Husk's actual full-screen VR presentation
    surface and validate it with a real game EGL context.
-2. Add valid hand-joint orientation estimation or a calibrated 3D hand pose
-   provider, without marking unmeasured rotations as valid.
-3. Add controller pose tracking with a shared world coordinate frame, plus
-   haptic output where the connected controller exposes it.
-4. Verify exact QuestCraft / MCXR and HandPhysicsLab extension, action, and
+2. Improve hand-joint orientation estimation with a calibrated 3D hand pose
+   provider; current bone-axis orientation has ambiguous roll.
+3. Calibrate Joy-Con-to-hand translation and IMU alignment, then add haptic output
+   where the connected controller exposes it.
+4. Wire the host drag state machine into the guest pointer / VR interaction path.
+5. Verify exact QuestCraft / MCXR and HandPhysicsLab extension, action, and
    interaction-profile requests; implement only supported contracts.
-5. Port the optional Vulkan path after the GLES path is verified.
-6. Build with Xcode and test on the target iPhone, then test QuestCraft and
+6. Port the optional Vulkan path after the GLES path is verified.
+7. Build with Xcode and test on the target iPhone, then test QuestCraft and
    HandPhysicsLab launch, menu interaction, and in-game interaction separately.
 
 ## Validation boundary
