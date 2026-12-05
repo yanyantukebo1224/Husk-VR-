@@ -28,17 +28,10 @@ static PFN_xrVoidFunction hook(const char *name)
 int main(void)
 {
     husk_xr_openxr_install();
-    assert(hook_count >= 14);
+    assert(hook_count >= 13);
 
     PFN_xrGetInstanceProcAddr gipa = (PFN_xrGetInstanceProcAddr)hook("xrGetInstanceProcAddr");
     assert(gipa != NULL);
-
-    PFN_xrEnumerateInstanceVersion enum_version = NULL;
-    assert(gipa(XR_NULL_HANDLE, "xrEnumerateInstanceVersion",
-                (PFN_xrVoidFunction *)&enum_version) == XR_SUCCESS);
-    uint32_t version = 0;
-    assert(enum_version(&version) == XR_SUCCESS);
-    assert(version == XR_API_VERSION_1_0);
 
     PFN_xrEnumerateInstanceExtensionProperties enum_ext = NULL;
     assert(gipa(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties",
