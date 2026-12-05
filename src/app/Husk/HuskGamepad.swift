@@ -106,8 +106,8 @@ final class HuskGamepads: ObservableObject {
             // Position follows the hand holding the Joy-Con; orientation follows its IMU.
             // This is a fused held-controller estimate, not standalone optical tracking.
             if let attitude = controller.motion?.attitude {
-                let deviceQ = simd_quatf(ix: attitude.x, iy: attitude.y,
-                                          iz: attitude.z, r: attitude.w)
+                let deviceQ = simd_quatf(ix: Float(attitude.x), iy: Float(attitude.y),
+                                          iz: Float(attitude.z), r: Float(attitude.w))
                 var position = [Float](repeating: 0, count: 3)
                 var head = [Float](repeating: 0, count: 4)
                 let valid = position.withUnsafeMutableBufferPointer { p in
