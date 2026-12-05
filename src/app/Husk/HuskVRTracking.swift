@@ -22,6 +22,7 @@ final class HuskVRTracking: NSObject, ObservableObject {
   r.maximumHandCount=2
   return r
  }()
+ private var lastPinchActive=[false,false]
  private let names:[VNHumanHandPoseObservation.JointName]=[
   .wrist,.thumbCMC,.thumbMP,.thumbIP,.thumbTip,
   .indexMCP,.indexPIP,.indexDIP,.indexTip,
@@ -144,6 +145,23 @@ final class HuskVRTracking: NSObject, ObservableObject {
     }
    }
 
+   // Pinch is a separate interaction signal: Joy-Con polling remains active
+   // and does not gate hand tracking. Hysteresis avoids rapid grab/release flicker.
+   if let thumb=positions[4],let indexTip=positions[8] {
+    let delta=thumb-indexTip
+    let distance=simd_length(delta)
+    let wasActive = lastPinchActive[hand]
+    let pinchActive = wasActive ? distance < 0.050 : distance < 0.034
+    lastPinchActive[hand]=pinchActive
+    let strength=min(1,max(0,(0.070-distance)/0.050))
+    let midpoint=(thumb+indexTip)*0.5
+    husk_xr_tracking_publish_pinch(Int32(hand),pinchActive,strength,
+                                   midpoint.x,midpoint.y,midpoint.z,true)
+   } else {
+    lastPinchActive[hand]=false
+    husk_xr_tracking_publish_pinch(Int32(hand),false,0,0,0,0,false)
+   }
+
    // Wrist and thumb have a direct 1:1 mapping to the OpenXR joint order.
    publish(positions[0],confidence:confidence[0],hand:hand,joint:1)
    for i in 0..<4{
@@ -181,6 +199,10 @@ final class HuskVRTracking: NSObject, ObservableObject {
    }
   }
 
+  for hand in 0..<2 where !found[hand] {
+   lastPinchActive[hand]=false
+   husk_xr_tracking_publish_pinch(Int32(hand),false,0,0,0,0,false)
+  }
   husk_xr_tracking_set_hand_active(0,found[0])
   husk_xr_tracking_set_hand_active(1,found[1])
   DispatchQueue.main.async{
