@@ -2,10 +2,10 @@
 /*
  * Husk's in-process OpenXR dispatch boundary.
  *
- * The Khronos ABI headers are vendored under openxr/. This first slice handles
- * runtime discovery and capability queries. Graphics/session creation remains
- * deliberately unavailable until the Vulkan/Metal swapchain path is connected:
- * returning a fake successful session would make games fail later in rendering.
+ * The Khronos ABI headers are vendored under openxr/. The core dispatch
+ * layer delegates graphics sessions to the GLES backend, which uses the game's
+ * ANGLE/EGL context and implements OpenXR swapchains and projection submission.
+ * Vulkan remains unadvertised until its separate MoltenVK path is complete.
  */
 #define XR_NO_PROTOTYPES 1
 #include "openxr/openxr.h"
