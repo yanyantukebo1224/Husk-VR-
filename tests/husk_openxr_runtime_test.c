@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #define XR_NO_PROTOTYPES 1
 #include "openxr/openxr.h"
+struct _jobject;
+typedef struct _jobject *jobject;
 #define XR_USE_PLATFORM_ANDROID 1
 #include "openxr/openxr_platform.h"
 #undef XR_USE_PLATFORM_ANDROID
