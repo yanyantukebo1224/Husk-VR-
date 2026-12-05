@@ -3,6 +3,7 @@
 #include "openxr/openxr.h"
 #include "openxr/openxr_loader_negotiation.h"
 #include "husk-openxr-gles.h"
+#include "../vr-runtime/husk_xr_runtime.h"
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -181,23 +182,25 @@ int main(void)
                 (PFN_xrVoidFunction *)&enum_ext) == XR_SUCCESS);
     uint32_t extension_count = 0;
     assert(enum_ext(NULL, 0, &extension_count, NULL) == XR_SUCCESS);
-    assert(extension_count == 1);
-    XrExtensionProperties ext = {0};
-    ext.type = XR_TYPE_EXTENSION_PROPERTIES;
-    assert(enum_ext(NULL, 1, &extension_count, &ext) == XR_SUCCESS);
-    assert(strcmp(ext.extensionName, "XR_KHR_opengl_es_enable") == 0);
+    assert(extension_count == 2);
+    XrExtensionProperties ext[2] = {0};
+    ext[0].type = XR_TYPE_EXTENSION_PROPERTIES;
+    ext[1].type = XR_TYPE_EXTENSION_PROPERTIES;
+    assert(enum_ext(NULL, 2, &extension_count, ext) == XR_SUCCESS);
+    assert(strcmp(ext[0].extensionName, "XR_KHR_opengl_es_enable") == 0);
+    assert(strcmp(ext[1].extensionName, XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0);
 
     PFN_xrCreateInstance create_instance = (PFN_xrCreateInstance)hook("xrCreateInstance");
     PFN_xrDestroyInstance destroy_instance = (PFN_xrDestroyInstance)hook("xrDestroyInstance");
     assert(create_instance && destroy_instance);
 
-    const char *enabled_extensions[] = { "XR_KHR_opengl_es_enable" };
+    const char *enabled_extensions[] = { "XR_KHR_opengl_es_enable", XR_EXT_HAND_TRACKING_EXTENSION_NAME };
     XrInstanceCreateInfo ci = {0};
     ci.type = XR_TYPE_INSTANCE_CREATE_INFO;
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
     strcpy(ci.applicationInfo.applicationName, "HuskXR test");
     strcpy(ci.applicationInfo.engineName, "test");
-    ci.enabledExtensionCount = 1;
+    ci.enabledExtensionCount = 2;
     ci.enabledExtensionNames = enabled_extensions;
     XrInstance instance = XR_NULL_HANDLE;
     assert(create_instance(&ci, &instance) == XR_SUCCESS);
@@ -301,6 +304,41 @@ int main(void)
     space_info.poseInReferenceSpace.orientation.w = 1.0f;
     XrSpace space = XR_NULL_HANDLE;
     assert(create_space(session, &space_info, &space) == XR_SUCCESS);
+    /* XR_EXT_hand_tracking exposes the host's actual 26-joint snapshot. */
+    PFN_xrCreateHandTrackerEXT create_hand_tracker = NULL;
+    PFN_xrDestroyHandTrackerEXT destroy_hand_tracker = NULL;
+    PFN_xrLocateHandJointsEXT locate_hand_joints = NULL;
+    assert(gipa(instance, "xrCreateHandTrackerEXT",
+                (PFN_xrVoidFunction *)&create_hand_tracker) == XR_SUCCESS);
+    assert(gipa(instance, "xrDestroyHandTrackerEXT",
+                (PFN_xrVoidFunction *)&destroy_hand_tracker) == XR_SUCCESS);
+    assert(gipa(instance, "xrLocateHandJointsEXT",
+                (PFN_xrVoidFunction *)&locate_hand_joints) == XR_SUCCESS);
+    XrHandTrackerCreateInfoEXT hand_create = {0};
+    hand_create.type = XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT;
+    hand_create.hand = XR_HAND_LEFT_EXT;
+    hand_create.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+    XrHandTrackerEXT left_tracker = XR_NULL_HANDLE;
+    assert(create_hand_tracker(session, &hand_create, &left_tracker) == XR_SUCCESS);
+    husk_xr_tracking_begin_hand_frame();
+    husk_xr_tracking_set_hand_active(0, true);
+    husk_xr_tracking_publish_joint(0, XR_HAND_JOINT_INDEX_TIP_EXT,
+                                   0.12f, 0.34f, -0.56f, 0.95f, true);
+    XrHandJointLocationEXT hand_joint_locations[XR_HAND_JOINT_COUNT_EXT] = {{0}};
+    XrHandJointLocationsEXT hand_locations = {0};
+    hand_locations.type = XR_TYPE_HAND_JOINT_LOCATIONS_EXT;
+    hand_locations.jointCount = XR_HAND_JOINT_COUNT_EXT;
+    hand_locations.jointLocations = hand_joint_locations;
+    XrHandJointsLocateInfoEXT hand_locate = {0};
+    hand_locate.type = XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT;
+    hand_locate.baseSpace = space;
+    hand_locate.time = frame_state.predictedDisplayTime;
+    assert(locate_hand_joints(left_tracker, &hand_locate, &hand_locations) == XR_SUCCESS);
+    assert(hand_locations.isActive == XR_TRUE);
+    assert((hand_joint_locations[XR_HAND_JOINT_INDEX_TIP_EXT].locationFlags &
+            XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0);
+    assert(hand_joint_locations[XR_HAND_JOINT_INDEX_TIP_EXT].pose.position.x == 0.12f);
+
 
     assert(gipa(instance, "xrLocateViews", &proc) == XR_SUCCESS);
     XrResult (*locate_views)(XrSession, const XrViewLocateInfo *, XrViewState *,
@@ -413,6 +451,7 @@ int main(void)
 
     assert(gipa(instance, "xrDestroySpace", &proc) == XR_SUCCESS);
     XrResult (*destroy_space)(XrSpace) = (XrResult (*)(XrSpace))proc;
+    assert(destroy_hand_tracker(left_tracker) == XR_SUCCESS);
     assert(destroy_space(space) == XR_SUCCESS);
 
     assert(gipa(instance, "xrEndSession", &proc) == XR_SUCCESS);
