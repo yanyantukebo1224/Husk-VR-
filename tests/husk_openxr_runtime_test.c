@@ -183,25 +183,25 @@ int main(void)
                 (PFN_xrVoidFunction *)&enum_ext) == XR_SUCCESS);
     uint32_t extension_count = 0;
     assert(enum_ext(NULL, 0, &extension_count, NULL) == XR_SUCCESS);
-    assert(extension_count == 2);
-    XrExtensionProperties ext[2] = {0};
-    ext[0].type = XR_TYPE_EXTENSION_PROPERTIES;
-    ext[1].type = XR_TYPE_EXTENSION_PROPERTIES;
-    assert(enum_ext(NULL, 2, &extension_count, ext) == XR_SUCCESS);
+    assert(extension_count == 3);
+    XrExtensionProperties ext[3] = {0};
+    for (size_t i = 0; i < 3; ++i) ext[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+    assert(enum_ext(NULL, 3, &extension_count, ext) == XR_SUCCESS);
     assert(strcmp(ext[0].extensionName, "XR_KHR_opengl_es_enable") == 0);
     assert(strcmp(ext[1].extensionName, XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0);
+    assert(strcmp(ext[2].extensionName, XR_EXT_HAND_INTERACTION_EXTENSION_NAME) == 0);
 
     PFN_xrCreateInstance create_instance = (PFN_xrCreateInstance)hook("xrCreateInstance");
     PFN_xrDestroyInstance destroy_instance = (PFN_xrDestroyInstance)hook("xrDestroyInstance");
     assert(create_instance && destroy_instance);
 
-    const char *enabled_extensions[] = { "XR_KHR_opengl_es_enable", XR_EXT_HAND_TRACKING_EXTENSION_NAME };
+    const char *enabled_extensions[] = { "XR_KHR_opengl_es_enable", XR_EXT_HAND_TRACKING_EXTENSION_NAME, XR_EXT_HAND_INTERACTION_EXTENSION_NAME };
     XrInstanceCreateInfo ci = {0};
     ci.type = XR_TYPE_INSTANCE_CREATE_INFO;
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
     strcpy(ci.applicationInfo.applicationName, "HuskXR test");
     strcpy(ci.applicationInfo.engineName, "test");
-    ci.enabledExtensionCount = 2;
+    ci.enabledExtensionCount = 3;
     ci.enabledExtensionNames = enabled_extensions;
 
     XrInstance instance = XR_NULL_HANDLE;
@@ -218,9 +218,12 @@ int main(void)
     assert(gipa(instance, "xrSuggestInteractionProfileBindings",
                 (PFN_xrVoidFunction *)&suggest_bindings) == XR_SUCCESS);
     XrPath left_path=0,right_path=0,profile_path=0,select_path=0,stick_path=0;
+    XrPath hand_profile_path=0,pinch_path=0;
     assert(string_to_path(instance,"/user/hand/left",&left_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/user/hand/right",&right_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/interaction_profiles/khr/simple_controller",&profile_path)==XR_SUCCESS);
+    assert(string_to_path(instance,"/interaction_profiles/ext/hand_interaction_ext",&hand_profile_path)==XR_SUCCESS);
+    assert(string_to_path(instance,"/user/hand/left/input/pinch_ext/value",&pinch_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/user/hand/left/input/select/click",&select_path)==XR_SUCCESS);
     assert(string_to_path(instance,"/user/hand/left/input/thumbstick",&stick_path)==XR_SUCCESS);
     XrActionSetCreateInfo action_set_info={0};
@@ -249,6 +252,11 @@ int main(void)
     action_info.actionType=XR_ACTION_TYPE_POSE_INPUT;
     XrAction pose_action=XR_NULL_HANDLE;
     assert(create_action(action_set,&action_info,&pose_action)==XR_SUCCESS);
+    strcpy(action_info.actionName,"pinch_strength");
+    strcpy(action_info.localizedActionName,"Pinch Strength");
+    action_info.actionType=XR_ACTION_TYPE_FLOAT_INPUT;
+    XrAction pinch_action=XR_NULL_HANDLE;
+    assert(create_action(action_set,&action_info,&pinch_action)==XR_SUCCESS);
     XrActionSuggestedBinding suggested[2]={{select_action,select_path},{move_action,stick_path}};
     XrInteractionProfileSuggestedBinding profile={0};
     profile.type=XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
@@ -256,6 +264,13 @@ int main(void)
     profile.countSuggestedBindings=2;
     profile.suggestedBindings=suggested;
     assert(suggest_bindings(instance,&profile)==XR_SUCCESS);
+    XrActionSuggestedBinding hand_suggested[1]={{pinch_action,pinch_path}};
+    XrInteractionProfileSuggestedBinding hand_profile={0};
+    hand_profile.type=XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+    hand_profile.interactionProfile=hand_profile_path;
+    hand_profile.countSuggestedBindings=1;
+    hand_profile.suggestedBindings=hand_suggested;
+    assert(suggest_bindings(instance,&hand_profile)==XR_SUCCESS);
     assert(instance != XR_NULL_HANDLE);
 
     PFN_xrGetInstanceProperties get_props = NULL;
@@ -369,11 +384,13 @@ int main(void)
     assert(begin_frame(session, &frame_begin) == XR_SUCCESS);
     PFN_xrSyncActions sync_actions=NULL;
     PFN_xrGetActionStateBoolean get_bool=NULL;
+    PFN_xrGetActionStateFloat get_float=NULL;
     PFN_xrGetActionStateVector2f get_vec2=NULL;
     PFN_xrGetActionStatePose get_pose=NULL;
     PFN_xrCreateActionSpace create_action_space=NULL;
     assert(gipa(instance,"xrSyncActions",(PFN_xrVoidFunction *)&sync_actions)==XR_SUCCESS);
     assert(gipa(instance,"xrGetActionStateBoolean",(PFN_xrVoidFunction *)&get_bool)==XR_SUCCESS);
+    assert(gipa(instance,"xrGetActionStateFloat",(PFN_xrVoidFunction *)&get_float)==XR_SUCCESS);
     assert(gipa(instance,"xrGetActionStateVector2f",(PFN_xrVoidFunction *)&get_vec2)==XR_SUCCESS);
     assert(gipa(instance,"xrGetActionStatePose",(PFN_xrVoidFunction *)&get_pose)==XR_SUCCESS);
     assert(gipa(instance,"xrCreateActionSpace",(PFN_xrVoidFunction *)&create_action_space)==XR_SUCCESS);
@@ -395,6 +412,11 @@ int main(void)
     bool_state.type=XR_TYPE_ACTION_STATE_BOOLEAN;
     assert(get_bool(session,&state_info,&bool_state)==XR_SUCCESS);
     assert(bool_state.isActive==XR_TRUE && bool_state.currentState==XR_TRUE);
+    state_info.action=pinch_action;
+    XrActionStateFloat float_state={0};
+    float_state.type=XR_TYPE_ACTION_STATE_FLOAT;
+    assert(get_float(session,&state_info,&float_state)==XR_SUCCESS);
+    assert(float_state.isActive==XR_TRUE && float_state.currentState==0.9f);
     state_info.action=move_action;
     XrActionStateVector2f vec_state={0};
     vec_state.type=XR_TYPE_ACTION_STATE_VECTOR2F;
