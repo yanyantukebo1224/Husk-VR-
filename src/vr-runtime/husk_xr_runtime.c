@@ -92,6 +92,27 @@ void husk_xr_controller_update(int slot,uint64_t timestamp_ns,bool connected,
  pthread_mutex_unlock(&lock);
 }
 
+void husk_xr_controller_pose_update(int slot,uint64_t timestamp_ns,
+                                     float x,float y,float z,
+                                     float qx,float qy,float qz,float qw,
+                                     bool valid)
+{
+ if(slot<0||slot>=HUSK_XR_CONTROLLER_COUNT)return;
+ pthread_mutex_lock(&lock);
+ HuskXRControllerState *pad=&snapshot.controllers[slot];
+ pad->timestamp_ns=timestamp_ns;
+ pad->pose_valid=valid?1:0;
+ if(valid){
+  pad->position[0]=x;pad->position[1]=y;pad->position[2]=z;
+  pad->orientation_xyzw[0]=qx;pad->orientation_xyzw[1]=qy;
+  pad->orientation_xyzw[2]=qz;pad->orientation_xyzw[3]=qw;
+ }else{
+  memset(pad->position,0,sizeof(pad->position));
+  memset(pad->orientation_xyzw,0,sizeof(pad->orientation_xyzw));
+ }
+ pthread_mutex_unlock(&lock);
+}
+
 bool husk_xr_controller_copy(int slot,HuskXRControllerState *out)
 {
  if(slot<0||slot>=HUSK_XR_CONTROLLER_COUNT||!out)return false;
