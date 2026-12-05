@@ -58,6 +58,16 @@ typedef struct HuskXRControllerState {
  uint8_t reserved[3];
 } HuskXRControllerState;
 
+typedef struct HuskXRDragState {
+ float anchor[3];
+ float position[3];
+ float delta[3];
+ uint8_t active;
+ uint8_t began;
+ uint8_t ended;
+ uint8_t cancelled;
+} HuskXRDragState;
+
 typedef struct HuskXRHandGesture {
  float pinch_strength;
  float pinch_position[3];
@@ -90,6 +100,8 @@ bool husk_xr_tracking_copy(HuskXRTrackingSnapshot *);
 void husk_xr_controller_update(int,uint64_t,bool,uint32_t,float,float,float,float,float,float);
 bool husk_xr_controller_copy(int,HuskXRControllerState *);
 bool husk_xr_tracking_get_hand_anchor(int,float *,float *);
+void husk_xr_drag_update(int,bool,float,float,float,bool);
+bool husk_xr_drag_copy(int,HuskXRDragState *);
 void husk_xr_controller_pose_update(int,uint64_t,float,float,float,float,float,float,float,bool);
 
 typedef enum HuskXRRuntimeState {
