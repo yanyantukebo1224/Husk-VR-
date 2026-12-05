@@ -10,6 +10,7 @@
 #define XR_NO_PROTOTYPES 1
 #include "openxr/openxr.h"
 #include "openxr/openxr_loader_negotiation.h"
+#include "husk-openxr-gles.h"
 
 #include <pthread.h>
 #include <stdbool.h>
@@ -54,11 +55,16 @@ static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
     const char *layerName, uint32_t capacity, uint32_t *count,
     XrExtensionProperties *properties)
 {
-    (void)properties;
+    static const char *extension = "XR_KHR_opengl_es_enable";
     if (!count) return XR_ERROR_VALIDATION_FAILURE;
     if (layerName && layerName[0]) return XR_ERROR_API_LAYER_NOT_PRESENT;
-    *count = 0; /* No graphics extension is advertised until its full path exists. */
-    (void)capacity;
+    *count = 1;
+    if (!capacity) return XR_SUCCESS;
+    if (capacity < 1) return XR_ERROR_SIZE_INSUFFICIENT;
+    if (!properties || properties[0].type != XR_TYPE_EXTENSION_PROPERTIES)
+        return XR_ERROR_VALIDATION_FAILURE;
+    snprintf(properties[0].extensionName, sizeof(properties[0].extensionName), "%s", extension);
+    properties[0].extensionVersion = 1;
     return XR_SUCCESS;
 }
 
@@ -80,11 +86,21 @@ static XrResult XRAPI_CALL oxrCreateInstance(
         return XR_ERROR_VALIDATION_FAILURE;
     if (createInfo->enabledApiLayerCount)
         return XR_ERROR_API_LAYER_NOT_PRESENT;
-    if (createInfo->enabledExtensionCount)
-        return XR_ERROR_EXTENSION_NOT_PRESENT;
     if (createInfo->applicationInfo.apiVersion &&
         createInfo->applicationInfo.apiVersion > XR_API_VERSION_1_0)
         return XR_ERROR_API_VERSION_UNSUPPORTED;
+
+    bool gles_enabled = false;
+    for (uint32_t i = 0; i < createInfo->enabledExtensionCount; ++i) {
+        const char *name = createInfo->enabledExtensionNames[i];
+        if (!name) return XR_ERROR_VALIDATION_FAILURE;
+        if (strcmp(name, "XR_KHR_opengl_es_enable") == 0) {
+            if (gles_enabled) return XR_ERROR_NAME_INVALID;
+            gles_enabled = true;
+        } else {
+            return XR_ERROR_EXTENSION_NOT_PRESENT;
+        }
+    }
 
     pthread_mutex_lock(&g_lock);
     if (g_instance) {
@@ -100,6 +116,7 @@ static XrResult XRAPI_CALL oxrCreateInstance(
     g_instance = h;
     *instance = (XrInstance)h;
     pthread_mutex_unlock(&g_lock);
+    husk_xr_gles_set_instance_enabled((XrInstance)h, gles_enabled);
     return XR_SUCCESS;
 }
 
@@ -110,10 +127,11 @@ static XrResult XRAPI_CALL oxrDestroyInstance(XrInstance instance)
         pthread_mutex_unlock(&g_lock);
         return XR_ERROR_HANDLE_INVALID;
     }
-    if (g_instance->sessions) {
+    if (g_instance->sessions || husk_xr_gles_has_session(instance)) {
         pthread_mutex_unlock(&g_lock);
         return XR_ERROR_CALL_ORDER_INVALID;
     }
+    husk_xr_gles_set_instance_enabled(instance, false);
     g_instance->magic = 0;
     free(g_instance);
     g_instance = NULL;
@@ -252,14 +270,8 @@ static XrResult XRAPI_CALL oxrCreateSession(
     XrInstance instance, const XrSessionCreateInfo *createInfo,
     XrSession *session)
 {
-    (void)session;
     if (!valid_instance(instance)) return XR_ERROR_HANDLE_INVALID;
-    if (!createInfo || !session ||
-        createInfo->type != XR_TYPE_SESSION_CREATE_INFO)
-        return XR_ERROR_VALIDATION_FAILURE;
-    if (createInfo->systemId != HUSK_XR_SYSTEM_ID)
-        return XR_ERROR_SYSTEM_INVALID;
-    return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    return husk_xr_gles_create_session(instance, createInfo, session);
 }
 
 static XrResult XRAPI_CALL oxrGetInstanceProcAddr(
@@ -282,6 +294,9 @@ static PFN_xrVoidFunction find_proc(const char *name)
     HUSK_XR_PROC("xrEnumerateEnvironmentBlendModes", oxrEnumerateEnvironmentBlendModes);
     HUSK_XR_PROC("xrCreateSession", oxrCreateSession);
 #undef HUSK_XR_PROC
+    PFN_xrVoidFunction gles = husk_xr_gles_get_proc(name);
+    if (gles && valid_instance(g_instance ? (XrInstance)g_instance : XR_NULL_HANDLE))
+        return gles;
     return NULL;
 }
 
@@ -321,6 +336,19 @@ static void install_interposes(void)
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i)
         tl_ld_interpose(entries[i].name, (void *)entries[i].fn);
+
+    static const char *const gles_names[] = {
+        "xrDestroySession", "xrBeginSession", "xrEndSession", "xrRequestExitSession",
+        "xrPollEvent", "xrWaitFrame", "xrBeginFrame", "xrEndFrame", "xrLocateViews",
+        "xrEnumerateSwapchainFormats", "xrCreateSwapchain", "xrDestroySwapchain",
+        "xrEnumerateSwapchainImages", "xrAcquireSwapchainImage", "xrWaitSwapchainImage",
+        "xrReleaseSwapchainImage", "xrEnumerateReferenceSpaces", "xrCreateReferenceSpace",
+        "xrDestroySpace", "xrLocateSpace", "xrGetOpenGLESGraphicsRequirementsKHR"
+    };
+    for (size_t i = 0; i < sizeof(gles_names) / sizeof(gles_names[0]); ++i) {
+        PFN_xrVoidFunction fn = husk_xr_gles_get_proc(gles_names[i]);
+        if (fn) tl_ld_interpose(gles_names[i], (void *)fn);
+    }
 }
 
 void husk_xr_openxr_install(void)
