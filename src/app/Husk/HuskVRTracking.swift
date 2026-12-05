@@ -288,7 +288,7 @@ extension HuskVRTracking:ARSessionDelegate{
  nonisolated func session(_ session:ARSession,didFailWithError error:Error){
   let message=error.localizedDescription
   Task{@MainActor [weak self] in
-   self?.invalidateHands(status:"ARKit error: \\(message)")
+   self?.invalidateHands(status:"ARKit error: \(message)")
   }
  }
 }
