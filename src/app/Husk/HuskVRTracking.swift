@@ -23,6 +23,9 @@ final class HuskVRTracking: NSObject, ObservableObject {
   return r
  }()
  private var lastPinchActive=[false,false]
+ // ARKit can deliver 60 Hz frames; Vision hand pose is deliberately sampled at 30 Hz
+ // so a slow inference never builds an unbounded queue of stale camera frames.
+ private var lastVisionTimestamp:TimeInterval = 0
  private let names:[VNHumanHandPoseObservation.JointName]=[
   .wrist,.thumbCMC,.thumbMP,.thumbIP,.thumbTip,
   .indexMCP,.indexPIP,.indexDIP,.indexTip,
@@ -70,6 +73,8 @@ final class HuskVRTracking: NSObject, ObservableObject {
    self.head=isNormal
    self.status=isNormal ? "6DoF world tracking active":"ARKit tracking limited"
   }
+  guard frame.timestamp - lastVisionTimestamp >= (1.0 / 30.0) else { return }
+  lastVisionTimestamp = frame.timestamp
   queue.async{[weak self] in
    guard let self else{return}
    do{
@@ -102,19 +107,25 @@ final class HuskVRTracking: NSObject, ObservableObject {
   return SIMD3<Float>(world.x,world.y,world.z)
  }
 
+ /// Palm width in source-image pixels. This is used for scale-normalized pinch
+ /// detection so pinch hysteresis does not depend on the estimated metric depth.
+ private func palmWidthPixels(_ observation:VNHumanHandPoseObservation,camera:ARCamera)->Float?{
+  guard let index=try? observation.recognizedPoint(.indexMCP),
+        let little=try? observation.recognizedPoint(.littleMCP),
+        index.confidence>0.15,little.confidence>0.15 else{return nil}
+  let resolution=camera.imageResolution
+  let dx=Float(index.location.x-little.location.x)*Float(resolution.width)
+  let dy=Float(index.location.y-little.location.y)*Float(resolution.height)
+  return max(1,sqrt(dx*dx+dy*dy))
+ }
+
  /// Approximate hand depth from apparent palm width. The 75 mm reference is a
  /// population-level starting point, not a per-user calibration; clamp extremes
  /// so brief landmark jitter cannot send the hand far through the scene.
  private func estimatedHandDepth(_ observation:VNHumanHandPoseObservation,camera:ARCamera)->Float{
-  guard let index=try? observation.recognizedPoint(.indexMCP),
-        let little=try? observation.recognizedPoint(.littleMCP),
-        index.confidence>0.15,little.confidence>0.15 else{return 0.48}
-  let resolution=camera.imageResolution
-  let dx=Float(index.location.x-little.location.x)*Float(resolution.width)
-  let dy=Float(index.location.y-little.location.y)*Float(resolution.height)
-  let palmWidthPixels=max(1,sqrt(dx*dx+dy*dy))
+  guard let palmWidth=palmWidthPixels(observation,camera:camera) else{return 0.48}
   let focalPixels=max(1,camera.intrinsics.columns.0.x)
-  return min(1.20,max(0.25,focalPixels*0.075/palmWidthPixels))
+  return min(1.20,max(0.25,focalPixels*0.075/palmWidth))
  }
 
  private func publish(_ point:SIMD3<Float>?,confidence:Float,hand:Int,joint:Int){
@@ -149,13 +160,22 @@ final class HuskVRTracking: NSObject, ObservableObject {
 
    // Pinch is a separate interaction signal: Joy-Con polling remains active
    // and does not gate hand tracking. Hysteresis avoids rapid grab/release flicker.
-   if let thumb=positions[4],let indexTip=positions[8] {
-    let delta=thumb-indexTip
-    let distance=simd_length(delta)
-    let wasActive = lastPinchActive[hand]
-    let pinchActive = wasActive ? distance < 0.050 : distance < 0.034
+   if let thumb=positions[4],let indexTip=positions[8],
+      let thumbImage=try? observation.recognizedPoint(.thumbTip),
+      let indexImage=try? observation.recognizedPoint(.indexTip),
+      thumbImage.confidence>0.15,indexImage.confidence>0.15,
+      let palmWidth=palmWidthPixels(observation,camera:camera) {
+    // Compare fingertip distance to this hand's own palm width. A fixed
+    // world-space threshold is misleading here because monocular depth is
+    // estimated, and both tips currently share one depth estimate.
+    let resolution=camera.imageResolution
+    let dx=Float(thumbImage.location.x-indexImage.location.x)*Float(resolution.width)
+    let dy=Float(thumbImage.location.y-indexImage.location.y)*Float(resolution.height)
+    let pinchRatio=sqrt(dx*dx+dy*dy)/palmWidth
+    let wasActive=lastPinchActive[hand]
+    let pinchActive=wasActive ? pinchRatio<0.42 : pinchRatio<0.28
     lastPinchActive[hand]=pinchActive
-    let strength=min(1,max(0,(0.070-distance)/0.050))
+    let strength=min(1,max(0,(0.55-pinchRatio)/0.40))
     let midpoint=(thumb+indexTip)*0.5
     husk_xr_tracking_publish_pinch(Int32(hand),pinchActive,strength,
                                    midpoint.x,midpoint.y,midpoint.z,true)
