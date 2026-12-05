@@ -42,13 +42,6 @@ static bool valid_instance(XrInstance instance)
     return h && h == g_instance && h->magic == HUSK_XR_INSTANCE_MAGIC;
 }
 
-static XrResult XRAPI_CALL oxrEnumerateInstanceVersion(uint32_t *version)
-{
-    if (!version) return XR_ERROR_VALIDATION_FAILURE;
-    *version = (uint32_t)XR_API_VERSION_1_0;
-    return XR_SUCCESS;
-}
-
 static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
     const char *layerName, uint32_t capacity, uint32_t *count,
     XrExtensionProperties *properties)
@@ -261,11 +254,13 @@ static XrResult XRAPI_CALL oxrCreateSession(
     return XR_ERROR_GRAPHICS_DEVICE_INVALID;
 }
 
+static XrResult XRAPI_CALL oxrGetInstanceProcAddr(
+    XrInstance instance, const char *name, PFN_xrVoidFunction *function);
+
 static PFN_xrVoidFunction find_proc(const char *name)
 {
 #define HUSK_XR_PROC(n, f) if (strcmp(name, n) == 0) return (PFN_xrVoidFunction)(f)
     HUSK_XR_PROC("xrGetInstanceProcAddr", oxrGetInstanceProcAddr);
-    HUSK_XR_PROC("xrEnumerateInstanceVersion", oxrEnumerateInstanceVersion);
     HUSK_XR_PROC("xrEnumerateInstanceExtensionProperties", oxrEnumerateInstanceExtensionProperties);
     HUSK_XR_PROC("xrEnumerateApiLayerProperties", oxrEnumerateApiLayerProperties);
     HUSK_XR_PROC("xrCreateInstance", oxrCreateInstance);
@@ -288,7 +283,6 @@ static XrResult XRAPI_CALL oxrGetInstanceProcAddr(
     if (!name || !function) return XR_ERROR_VALIDATION_FAILURE;
     *function = NULL;
     if (strcmp(name, "xrGetInstanceProcAddr") != 0 &&
-        strcmp(name, "xrEnumerateInstanceVersion") != 0 &&
         strcmp(name, "xrEnumerateInstanceExtensionProperties") != 0 &&
         strcmp(name, "xrEnumerateApiLayerProperties") != 0 &&
         strcmp(name, "xrCreateInstance") != 0 && !valid_instance(instance))
@@ -304,7 +298,6 @@ static void install_interposes(void)
 {
     static const struct { const char *name; PFN_xrVoidFunction fn; } entries[] = {
         { "xrGetInstanceProcAddr", (PFN_xrVoidFunction)oxrGetInstanceProcAddr },
-        { "xrEnumerateInstanceVersion", (PFN_xrVoidFunction)oxrEnumerateInstanceVersion },
         { "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction)oxrEnumerateInstanceExtensionProperties },
         { "xrEnumerateApiLayerProperties", (PFN_xrVoidFunction)oxrEnumerateApiLayerProperties },
         { "xrCreateInstance", (PFN_xrVoidFunction)oxrCreateInstance },
