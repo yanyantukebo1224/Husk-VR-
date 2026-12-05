@@ -679,7 +679,9 @@ static XrResult XRAPI_CALL glesGetActionStatePose(XrSession session,
     if (action->type != XR_ACTION_TYPE_POSE_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
     HuskXRTrackingSnapshot snapshot = action_snapshot();
     int hand = action_hand_index(action, info->subactionPath);
-    state->isActive = snapshot.hand_active[hand] ? XR_TRUE : XR_FALSE;
+    uint32_t slot = action_controller_slot(hand, &snapshot);
+    const bool controllerPose = snapshot.controllers[slot].connected && snapshot.controllers[slot].pose_valid;
+    state->isActive = (controllerPose || snapshot.hand_active[hand]) ? XR_TRUE : XR_FALSE;
     return XR_SUCCESS;
 }
 
@@ -1448,12 +1450,19 @@ static XrPosef space_world_pose(const HuskXrGlesSpace *space, bool *tracked)
     if (space->action) {
         HuskXRTrackingSnapshot snapshot = action_snapshot();
         int hand = action_hand_index(space->action, space->action_subaction_path);
+        uint32_t slot = action_controller_slot(hand, &snapshot);
+        const HuskXRControllerState *controller = &snapshot.controllers[slot];
         const HuskXRJoint *palm = &snapshot.hands[hand][HUSK_XR_HAND_JOINT_PALM];
-        if (snapshot.hand_active[hand] && palm->valid) {
+        if (controller->connected && controller->pose_valid) {
+            base.position = (XrVector3f){controller->position[0], controller->position[1], controller->position[2]};
+            base.orientation = (XrQuaternionf){controller->orientation_xyzw[0], controller->orientation_xyzw[1], controller->orientation_xyzw[2], controller->orientation_xyzw[3]};
+            if (tracked) *tracked = true;
+        } else if (snapshot.hand_active[hand] && palm->valid) {
             base.position = (XrVector3f){palm->x, palm->y, palm->z};
             if (tracked) *tracked = true;
         } else if (tracked) *tracked = false;
         return pose_multiply(&base, &space->offset);
+    }
     }
     if (space->type == XR_REFERENCE_SPACE_TYPE_VIEW) {
         HuskXRTrackingSnapshot snapshot = {0};
