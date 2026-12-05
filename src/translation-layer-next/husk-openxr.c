@@ -90,6 +90,8 @@ static XrResult XRAPI_CALL oxrCreateInstance(
         createInfo->applicationInfo.apiVersion > XR_API_VERSION_1_0)
         return XR_ERROR_API_VERSION_UNSUPPORTED;
 
+    if (createInfo->enabledExtensionCount && !createInfo->enabledExtensionNames)
+        return XR_ERROR_VALIDATION_FAILURE;
     bool gles_enabled = false;
     for (uint32_t i = 0; i < createInfo->enabledExtensionCount; ++i) {
         const char *name = createInfo->enabledExtensionNames[i];
@@ -295,8 +297,12 @@ static PFN_xrVoidFunction find_proc(const char *name)
     HUSK_XR_PROC("xrCreateSession", oxrCreateSession);
 #undef HUSK_XR_PROC
     PFN_xrVoidFunction gles = husk_xr_gles_get_proc(name);
-    if (gles && valid_instance(g_instance ? (XrInstance)g_instance : XR_NULL_HANDLE))
+    if (gles && valid_instance(g_instance ? (XrInstance)g_instance : XR_NULL_HANDLE)) {
+        if (strcmp(name, "xrGetOpenGLESGraphicsRequirementsKHR") == 0 &&
+            !husk_xr_gles_instance_enabled((XrInstance)g_instance))
+            return NULL;
         return gles;
+    }
     return NULL;
 }
 
