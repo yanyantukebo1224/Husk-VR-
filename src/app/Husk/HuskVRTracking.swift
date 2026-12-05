@@ -65,6 +65,7 @@ final class HuskVRTracking: NSObject, ObservableObject {
  }
 
  private func consume(_ frame:ARFrame){
+  guard running else { return }
   let transform=frame.camera.transform
   let position=SIMD3<Float>(transform.columns.3.x,transform.columns.3.y,transform.columns.3.z)
   let orientation=simd_quatf(transform)
