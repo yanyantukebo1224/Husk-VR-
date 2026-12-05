@@ -440,6 +440,8 @@ int main(void)
     assert(create_hand_tracker(session, &hand_create, &left_tracker) == XR_SUCCESS);
     husk_xr_tracking_begin_hand_frame();
     husk_xr_tracking_set_hand_active(0, true);
+    husk_xr_tracking_publish_joint(0, XR_HAND_JOINT_INDEX_DISTAL_EXT,
+                                   0.11f, 0.30f, -0.52f, 0.92f, true);
     husk_xr_tracking_publish_joint(0, XR_HAND_JOINT_INDEX_TIP_EXT,
                                    0.12f, 0.34f, -0.56f, 0.95f, true);
     XrHandJointLocationEXT hand_joint_locations[XR_HAND_JOINT_COUNT_EXT] = {{0}};
@@ -456,6 +458,8 @@ int main(void)
     assert((hand_joint_locations[XR_HAND_JOINT_INDEX_TIP_EXT].locationFlags &
             XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0);
     assert(hand_joint_locations[XR_HAND_JOINT_INDEX_TIP_EXT].pose.position.x == 0.12f);
+    assert((hand_joint_locations[XR_HAND_JOINT_INDEX_TIP_EXT].locationFlags &
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0);
 
 
     assert(gipa(instance, "xrLocateViews", &proc) == XR_SUCCESS);
