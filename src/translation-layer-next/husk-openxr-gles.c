@@ -33,6 +33,8 @@
 #define HUSK_XR_GLES_MAGIC UINT64_C(0x4855534b474c4553)
 #define HUSK_XR_GLES_SWAP_MAGIC UINT64_C(0x4855534b53574150)
 #define HUSK_XR_GLES_SPACE_MAGIC UINT64_C(0x4855534b53504143)
+#define HUSK_XR_GLES_HAND_MAGIC UINT64_C(0x4855534b48414e44)
+#define HUSK_XR_GLES_MAX_HAND_TRACKERS 2
 #define HUSK_XR_FRAME_PERIOD_NS UINT64_C(16666667)
 
 typedef unsigned int HGLenum;
@@ -82,6 +84,12 @@ typedef struct HuskXrGlesSpace {
     XrPosef offset;
 } HuskXrGlesSpace;
 
+typedef struct HuskXrGlesHandTracker {
+    uint64_t magic;
+    struct HuskXrGlesSession *session;
+    XrHandEXT hand;
+} HuskXrGlesHandTracker;
+
 typedef struct HuskXrGlesSession {
     uint64_t magic;
     XrInstance instance;
@@ -95,10 +103,13 @@ typedef struct HuskXrGlesSession {
     size_t swapchain_count;
     HuskXrGlesSpace *spaces[HUSK_XR_GLES_MAX_SPACES];
     size_t space_count;
+    HuskXrGlesHandTracker *hand_trackers[HUSK_XR_GLES_MAX_HAND_TRACKERS];
+    size_t hand_tracker_count;
 } HuskXrGlesSession;
 
 static pthread_mutex_t g_gles_lock = PTHREAD_MUTEX_INITIALIZER;
 static XrInstance g_enabled_instance;
+static XrInstance g_hand_tracking_instance;
 static HuskXrGlesSession *g_session;
 
 typedef struct {
@@ -285,6 +296,22 @@ bool husk_xr_gles_has_session(XrInstance instance)
     return result;
 }
 
+void husk_xr_gles_set_hand_tracking_enabled(XrInstance instance, bool enabled)
+{
+    pthread_mutex_lock(&g_gles_lock);
+    if (enabled) g_hand_tracking_instance = instance;
+    else if (g_hand_tracking_instance == instance) g_hand_tracking_instance = XR_NULL_HANDLE;
+    pthread_mutex_unlock(&g_gles_lock);
+}
+
+bool husk_xr_gles_hand_tracking_enabled(XrInstance instance)
+{
+    pthread_mutex_lock(&g_gles_lock);
+    bool enabled = instance && g_hand_tracking_instance == instance;
+    pthread_mutex_unlock(&g_gles_lock);
+    return enabled;
+}
+
 bool husk_xr_gles_instance_enabled(XrInstance instance)
 {
     pthread_mutex_lock(&g_gles_lock);
@@ -349,7 +376,7 @@ static XrResult XRAPI_CALL glesDestroySession(XrSession session)
 {
     if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
     HuskXrGlesSession *s = g_session;
-    if (s->running || s->frame_waited || s->swapchain_count || s->space_count)
+    if (s->running || s->frame_waited || s->swapchain_count || s->space_count || s->hand_tracker_count)
         return XR_ERROR_CALL_ORDER_INVALID;
     pthread_mutex_lock(&g_gles_lock);
     s->magic = 0;
@@ -985,6 +1012,108 @@ static XrResult XRAPI_CALL glesLocateSpace(XrSpace space, XrSpace baseSpace,
     return XR_SUCCESS;
 }
 
+
+static bool valid_hand_tracker(XrHandTrackerEXT handle, HuskXrGlesHandTracker **out)
+{
+    if (!handle) return false;
+    HuskXrGlesHandTracker *tracker = (HuskXrGlesHandTracker *)handle;
+    if (tracker->magic != HUSK_XR_GLES_HAND_MAGIC || !tracker->session ||
+        !valid_session((XrSession)tracker->session)) return false;
+    if (out) *out = tracker;
+    return true;
+}
+
+static XrResult XRAPI_CALL glesCreateHandTrackerEXT(
+    XrSession session, const XrHandTrackerCreateInfoEXT *createInfo,
+    XrHandTrackerEXT *handTracker)
+{
+    if (!valid_session(session)) return XR_ERROR_HANDLE_INVALID;
+    if (!husk_xr_gles_hand_tracking_enabled(g_session->instance))
+        return XR_ERROR_EXTENSION_NOT_PRESENT;
+    if (!createInfo || createInfo->type != XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT ||
+        !handTracker) return XR_ERROR_VALIDATION_FAILURE;
+    if (createInfo->hand != XR_HAND_LEFT_EXT && createInfo->hand != XR_HAND_RIGHT_EXT)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (createInfo->handJointSet != XR_HAND_JOINT_SET_DEFAULT_EXT)
+        return XR_ERROR_FEATURE_UNSUPPORTED;
+    if (g_session->hand_tracker_count >= HUSK_XR_GLES_MAX_HAND_TRACKERS)
+        return XR_ERROR_LIMIT_REACHED;
+    for (size_t i = 0; i < g_session->hand_tracker_count; ++i)
+        if (g_session->hand_trackers[i]->hand == createInfo->hand)
+            return XR_ERROR_LIMIT_REACHED;
+    HuskXrGlesHandTracker *tracker = calloc(1, sizeof(*tracker));
+    if (!tracker) return XR_ERROR_OUT_OF_MEMORY;
+    tracker->magic = HUSK_XR_GLES_HAND_MAGIC;
+    tracker->session = g_session;
+    tracker->hand = createInfo->hand;
+    g_session->hand_trackers[g_session->hand_tracker_count++] = tracker;
+    *handTracker = (XrHandTrackerEXT)tracker;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesDestroyHandTrackerEXT(XrHandTrackerEXT handTracker)
+{
+    HuskXrGlesHandTracker *tracker = NULL;
+    if (!valid_hand_tracker(handTracker, &tracker)) return XR_ERROR_HANDLE_INVALID;
+    for (size_t i = 0; i < tracker->session->hand_tracker_count; ++i) {
+        if (tracker->session->hand_trackers[i] == tracker) {
+            for (size_t j = i + 1; j < tracker->session->hand_tracker_count; ++j)
+                tracker->session->hand_trackers[j - 1] = tracker->session->hand_trackers[j];
+            tracker->session->hand_trackers[--tracker->session->hand_tracker_count] = NULL;
+            break;
+        }
+    }
+    tracker->magic = 0;
+    free(tracker);
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL glesLocateHandJointsEXT(
+    XrHandTrackerEXT handTracker, const XrHandJointsLocateInfoEXT *locateInfo,
+    XrHandJointLocationsEXT *locations)
+{
+    HuskXrGlesHandTracker *tracker = NULL;
+    if (!valid_hand_tracker(handTracker, &tracker)) return XR_ERROR_HANDLE_INVALID;
+    if (!locateInfo || locateInfo->type != XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT ||
+        !locations || locations->type != XR_TYPE_HAND_JOINT_LOCATIONS_EXT ||
+        locations->jointCount != XR_HAND_JOINT_COUNT_EXT || !locations->jointLocations)
+        return XR_ERROR_VALIDATION_FAILURE;
+    HuskXrGlesSpace *base = NULL;
+    if (!valid_space(locateInfo->baseSpace, &base) || base->session != tracker->session)
+        return XR_ERROR_HANDLE_INVALID;
+
+    HuskXRTrackingSnapshot snapshot = {0};
+    const int hand_index = tracker->hand == XR_HAND_LEFT_EXT ? 0 : 1;
+    const bool active = husk_xr_tracking_copy(&snapshot) &&
+                        snapshot.hand_active[hand_index] != 0;
+    locations->isActive = active ? XR_TRUE : XR_FALSE;
+    bool baseTracked = false;
+    XrPosef baseWorld = space_world_pose(base, &baseTracked);
+    XrPosef inverseBase = pose_inverse(&baseWorld);
+    for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i) {
+        XrHandJointLocationEXT *out = &locations->jointLocations[i];
+        memset(out, 0, sizeof(*out));
+        out->pose.orientation.w = 1.0f;
+        out->radius = (i == XR_HAND_JOINT_PALM_EXT || i == XR_HAND_JOINT_WRIST_EXT)
+            ? 0.018f : 0.007f;
+        const HuskXRJoint *joint = &snapshot.hands[hand_index][i];
+        if (!active || !joint->valid) continue;
+        XrPosef world = {
+            { 0.0f, 0.0f, 0.0f, 1.0f },
+            { joint->x, joint->y, joint->z }
+        };
+        XrPosef relative = pose_multiply(&inverseBase, &world);
+        out->pose.position = relative.position;
+        /* Vision supplies 2D landmarks projected into estimated 3D positions.
+         * It does not supply per-joint rotations; intentionally leave orientation
+         * validity clear instead of inventing a rotation. */
+        out->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT;
+        if (baseTracked)
+            out->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+    }
+    return XR_SUCCESS;
+}
+
 static XrResult XRAPI_CALL glesGetOpenGLESGraphicsRequirementsKHR(
     XrInstance instance, XrSystemId systemId,
     HuskXrGraphicsRequirementsOpenGLESKHR *requirements)
@@ -1024,6 +1153,9 @@ PFN_xrVoidFunction husk_xr_gles_get_proc(const char *name)
     HUSK_GLES_PROC("xrDestroySpace", glesDestroySpace);
     HUSK_GLES_PROC("xrLocateSpace", glesLocateSpace);
     HUSK_GLES_PROC("xrGetOpenGLESGraphicsRequirementsKHR", glesGetOpenGLESGraphicsRequirementsKHR);
+    HUSK_GLES_PROC("xrCreateHandTrackerEXT", glesCreateHandTrackerEXT);
+    HUSK_GLES_PROC("xrDestroyHandTrackerEXT", glesDestroyHandTrackerEXT);
+    HUSK_GLES_PROC("xrLocateHandJointsEXT", glesLocateHandJointsEXT);
 #undef HUSK_GLES_PROC
     return NULL;
 }
