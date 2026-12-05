@@ -22,3 +22,13 @@ jobs:
             -o /tmp/husk_xr_runtime_test
       - name: Run C bridge tests
         run: /tmp/husk_xr_runtime_test
+      - name: Compile OpenXR dispatch tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pthread \
+            -Isrc/translation-layer-next \
+            src/vr-runtime/husk_xr_runtime.c \
+            src/translation-layer-next/husk-openxr.c \
+            tests/husk_openxr_runtime_test.c \
+            -o /tmp/husk_openxr_runtime_test
+      - name: Run OpenXR dispatch tests
+        run: /tmp/husk_openxr_runtime_test
