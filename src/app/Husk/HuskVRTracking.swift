@@ -83,8 +83,13 @@ final class HuskVRTracking: NSObject, ObservableObject {
     self.publishHands(self.request.results ?? [],frame:frame)
    }catch{
     husk_xr_tracking_begin_hand_frame()
+    lastPinchActive=[false,false]
     husk_xr_tracking_publish_pinch(0,false,0,0,0,0,false)
     husk_xr_tracking_publish_pinch(1,false,0,0,0,0,false)
+    // A failed Vision frame is a tracking loss, not a normal pinch release.
+    // Cancel any in-progress grab so the next good frame cannot resume it.
+    husk_xr_drag_update(0,false,0,0,0,false)
+    husk_xr_drag_update(1,false,0,0,0,false)
     husk_xr_tracking_set_hand_active(0,false)
     husk_xr_tracking_set_hand_active(1,false)
    }
