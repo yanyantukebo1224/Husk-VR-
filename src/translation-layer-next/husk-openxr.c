@@ -36,10 +36,18 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_install_once = PTHREAD_ONCE_INIT;
 static HuskXRInstanceHandle *g_instance;
 
-static bool valid_instance(XrInstance instance)
+static bool valid_instance_locked(XrInstance instance)
 {
     HuskXRInstanceHandle *h = (HuskXRInstanceHandle *)instance;
     return h && h == g_instance && h->magic == HUSK_XR_INSTANCE_MAGIC;
+}
+
+static bool valid_instance(XrInstance instance)
+{
+    pthread_mutex_lock(&g_lock);
+    bool valid = valid_instance_locked(instance);
+    pthread_mutex_unlock(&g_lock);
+    return valid;
 }
 
 static XrResult XRAPI_CALL oxrEnumerateInstanceExtensionProperties(
@@ -98,7 +106,7 @@ static XrResult XRAPI_CALL oxrCreateInstance(
 static XrResult XRAPI_CALL oxrDestroyInstance(XrInstance instance)
 {
     pthread_mutex_lock(&g_lock);
-    if (!valid_instance(instance)) {
+    if (!valid_instance_locked(instance)) {
         pthread_mutex_unlock(&g_lock);
         return XR_ERROR_HANDLE_INVALID;
     }
