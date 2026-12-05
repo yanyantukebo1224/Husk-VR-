@@ -204,6 +204,11 @@ struct HuskVRHubView:View{
      tracking.running ? tracking.stop():tracking.start()
     }
    }
+   Section("Stereo rendering"){
+    NavigationLink(destination: HuskXRStereoPreview()) {
+     Label("Open stereo compositor preview", systemImage: "viewfinder")
+    }
+   }
    Section("Accuracy"){
     Text("The bridge uses the 26-joint OpenXR hand-joint ordering. Vision provides 21 2D landmarks; palm and metacarpal positions are estimated, and depth is projected to a fixed 0.48 m. This is not metric 3D finger tracking.")
      .font(.footnote).foregroundStyle(.secondary)
