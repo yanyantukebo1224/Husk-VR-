@@ -37,10 +37,8 @@ void husk_xr_tracking_begin_hand_frame(void)
  memset(snapshot.hand_active,0,sizeof(snapshot.hand_active));
  memset(snapshot.hands,0,sizeof(snapshot.hands));
  memset(snapshot.gestures,0,sizeof(snapshot.gestures));
- for(int hand=0;hand<2;hand++){
-  if(drag_states[hand].active)drag_states[hand].cancelled=1;
-  drag_states[hand].active=0;
- }
+ /* A new camera frame is not a tracking loss. Keep active drags alive until
+  * the producer explicitly reports a missing hand or invalid tracking. */
  pthread_mutex_unlock(&lock);
 }
 
