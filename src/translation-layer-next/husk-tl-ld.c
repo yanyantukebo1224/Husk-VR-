@@ -537,12 +537,79 @@ static void build_scope(tl_lib *L)
 
 /* Symbol lookup the way a library sees it: its own scope, then the system. */
 /* Functions a driver puts in front of whatever the libraries define: an import of one of these names is bound to the replacement, which can still call the original. */
-#define MAX_INTERPOSE 8
-static struct { char name[48]; void *fn; } g_interpose[MAX_INTERPOSE];
-static int g_ninterpose;
+/*
+ * Import interposition is used by platform drivers (including the XR bridge).
+ * Keep this list dynamically sized: silently dropping the ninth hook makes a
+ * guest bind some OpenXR entry points to the real library and others to the
+ * host shim, which is a particularly difficult failure to diagnose.
+ *
+ * Registration happens before guest libraries are loaded. The mutex also
+ * protects lookup in case a future driver registers hooks while another
+ * thread is resolving imports.
+ */
+typedef struct {
+    char *name;
+    void *fn;
+} tl_interpose_entry;
+
+static tl_interpose_entry *g_interpose;
+static size_t g_ninterpose;
+static size_t g_interpose_capacity;
+static pthread_mutex_t g_interpose_lock = PTHREAD_MUTEX_INITIALIZER;
+
 void tl_ld_interpose(const char *name, void *fn)
 {
-    if (g_ninterpose < MAX_INTERPOSE) { snprintf(g_interpose[g_ninterpose].name, sizeof(g_interpose[0].name), "%s", name); g_interpose[g_ninterpose++].fn = fn; }
+    if (!name || !name[0] || !fn) {
+        tl_log_line("ld: ignoring invalid symbol interposition (name=%s, fn=%p)",
+                    name ? name : "(null)", fn);
+        return;
+    }
+
+    pthread_mutex_lock(&g_interpose_lock);
+
+    /* Preserve the existing first-registration-wins behavior. */
+    for (size_t i = 0; i < g_ninterpose; i++) {
+        if (strcmp(g_interpose[i].name, name) == 0) {
+            pthread_mutex_unlock(&g_interpose_lock);
+            return;
+        }
+    }
+
+    char *name_copy = strdup(name);
+    if (!name_copy) {
+        pthread_mutex_unlock(&g_interpose_lock);
+        tl_log_line("ld: could not allocate interposition name: %s", name);
+        return;
+    }
+
+    if (g_ninterpose == g_interpose_capacity) {
+        size_t new_capacity = g_interpose_capacity ? g_interpose_capacity * 2 : 16;
+        if (new_capacity < g_interpose_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*g_interpose)) {
+            free(name_copy);
+            pthread_mutex_unlock(&g_interpose_lock);
+            tl_log_line("ld: interposition table capacity overflow");
+            return;
+        }
+
+        tl_interpose_entry *grown =
+            realloc(g_interpose, new_capacity * sizeof(*g_interpose));
+        if (!grown) {
+            free(name_copy);
+            pthread_mutex_unlock(&g_interpose_lock);
+            tl_log_line("ld: could not grow interposition table to %zu entries",
+                        new_capacity);
+            return;
+        }
+        g_interpose = grown;
+        g_interpose_capacity = new_capacity;
+    }
+
+    g_interpose[g_ninterpose++] = (tl_interpose_entry) {
+        .name = name_copy,
+        .fn = fn,
+    };
+    pthread_mutex_unlock(&g_interpose_lock);
 }
 
 /*
@@ -562,7 +629,16 @@ static bool is_cxx_runtime_symbol(const char *name)
 static void *lookup_for(tl_lib *L, const char *name, bool *weak_hit)
 {
     (void)weak_hit;
-    for (int i = 0; i < g_ninterpose; i++) if (!strcmp(g_interpose[i].name, name)) return g_interpose[i].fn;
+    void *interposed = NULL;
+    pthread_mutex_lock(&g_interpose_lock);
+    for (size_t i = 0; i < g_ninterpose; i++) {
+        if (strcmp(g_interpose[i].name, name) == 0) {
+            interposed = g_interpose[i].fn;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_interpose_lock);
+    if (interposed) return interposed;
     build_scope(L);
     const elf_sym *s = lib_find(L, name);
     if (s && (s->st_info & 0xf) != STT_GNU_IFUNC_) return sym_value(L, s);
