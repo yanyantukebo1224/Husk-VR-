@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
 import GameController
+import simd
 
 /// Game controllers for the native runtime's games.
 ///
@@ -25,6 +26,7 @@ final class HuskGamepads: ObservableObject {
     private var controllerIn: [Int: GCController] = [:]
     private var timer: Timer?
     private var started = false
+    private var imuWorldAlignment: [Int: simd_quatf] = [:]
 
     private init() {}
 
@@ -50,6 +52,9 @@ final class HuskGamepads: ObservableObject {
             husk_gamepad_disconnect(Int32(slot))
             husk_xr_controller_update(Int32(slot), DispatchTime.now().uptimeNanoseconds,
                                       false, 0, 0, 0, 0, 0, 0, 0)
+            husk_xr_controller_pose_update(Int32(slot), DispatchTime.now().uptimeNanoseconds,
+                                           0, 0, 0, 0, 0, 0, 1, false)
+            imuWorldAlignment[slot] = nil
             controllerIn[slot] = nil
             slotOf[id] = nil
             HuskLog.log("pad", "controller \(slot) disconnected")
@@ -94,8 +99,40 @@ final class HuskGamepads: ObservableObject {
             let lt = pad.leftTrigger.value
             let rt = pad.rightTrigger.value
             husk_gamepad_update(Int32(slot), buttons, lx, ly, rx, ry, lt, rt)
-            husk_xr_controller_update(Int32(slot), DispatchTime.now().uptimeNanoseconds,
+            let timestamp = DispatchTime.now().uptimeNanoseconds
+            husk_xr_controller_update(Int32(slot), timestamp,
                                       true, buttons, lx, ly, rx, ry, lt, rt)
+
+            // Position follows the hand holding the Joy-Con; orientation follows its IMU.
+            // This is a fused held-controller estimate, not standalone optical tracking.
+            if let attitude = controller.motion?.attitude {
+                let deviceQ = simd_quatf(ix: attitude.x, iy: attitude.y,
+                                          iz: attitude.z, r: attitude.w)
+                var position = [Float](repeating: 0, count: 3)
+                var head = [Float](repeating: 0, count: 4)
+                let valid = position.withUnsafeMutableBufferPointer { p in
+                    head.withUnsafeMutableBufferPointer { q in
+                        husk_xr_tracking_get_hand_anchor(Int32(min(slot, 1)),
+                            p.baseAddress, q.baseAddress)
+                    }
+                }
+                if valid {
+                    let headQ = simd_quatf(ix: head[0], iy: head[1], iz: head[2], r: head[3])
+                    if imuWorldAlignment[slot] == nil {
+                        imuWorldAlignment[slot] = simd_mul(headQ, simd_inverse(deviceQ))
+                    }
+                    let worldQ = simd_mul(imuWorldAlignment[slot]!, deviceQ)
+                    husk_xr_controller_pose_update(Int32(slot), timestamp,
+                        position[0], position[1], position[2],
+                        worldQ.imag.x, worldQ.imag.y, worldQ.imag.z, worldQ.real, true)
+                } else {
+                    husk_xr_controller_pose_update(Int32(slot), timestamp,
+                        0, 0, 0, 0, 0, 0, 1, false)
+                }
+            } else {
+                husk_xr_controller_pose_update(Int32(slot), timestamp,
+                    0, 0, 0, 0, 0, 0, 1, false)
+            }
         }
     }
 }
