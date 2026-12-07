@@ -19,3 +19,6 @@ Current status:
 Keep platform frameworks out of public C headers. Swift and Objective-C++ may provide host adapters; the runtime core must remain testable without UIKit, ARKit, Metal, or Android headers.
 
 See [docs/07-vr-runtime-foundation.md](../../../../docs/07-vr-runtime-foundation.md) for architecture and acceptance gates, and [docs/08-openxr-upstream.md](../../../../docs/08-openxr-upstream.md) for the pinned Khronos contract and platform boundary.
+
+- `HuskVRHeadsetCalibration.hpp/.cpp` validates the measured camera-to-head transform, IPD, per-eye FOV and eye resolution, then derives left/right eye poses from valid ARKit camera poses. It is math-only until real viewer measurements are supplied and physically checked; no Metal compositor is wired yet.
+- `HuskVRSessionFrameLoop.hpp/.cpp` implements and host-tests a platform-neutral lifecycle and strict wait/begin/end frame-ordering core. It is not yet exposed through OpenXR session/frame commands and does not submit graphics work.
