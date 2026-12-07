@@ -38,16 +38,18 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 ## What is implemented now
 
 - The official 1.1.65 headers are vendored.
-- `HuskVROpenXRABI.cpp` compiles against the official negotiation header and checks the arm64 struct layout at compile time.
+- `HuskVROpenXRABI.cpp` includes the official negotiation header and contains arm64 struct-layout `static_assert` checks (not yet verified by a build).
 - `loaderInfoSupportsRuntimeInterfaceV1` validates the loader-info envelope and interface-version range.
 - `tests/openxr_abi_smoke.cpp` covers null, valid, incompatible-version, wrong-struct, and undersized-struct inputs; run it with `sh scripts/test_openxr_abi.sh` on a host with Clang.
 
-## What is deliberately not claimed
+## Implemented slice
 
 - The exported `xrNegotiateLoaderRuntimeInterface` entry point is implemented for Runtime Interface v1 and OpenXR API 1.1.
 - `xrGetInstanceProcAddr` dispatches the implemented core commands.
 - Implemented commands: `xrEnumerateApiLayerProperties`, `xrEnumerateInstanceExtensionProperties`, `xrCreateInstance`, `xrDestroyInstance`, `xrGetInstanceProperties`, `xrGetSystem`, and `xrPollEvent`.
 - The runtime reports zero API layers and zero extensions. `xrGetSystem` is present and explicitly returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` because no physical HMD/system provider is connected. Session, spaces, swapchains, frame loop, views, and actions are not implemented.
+## Not implemented yet
+
 - No Android RuntimeBroker/provider implementation.
 - No 6DoF, hand tracking, stereo compositor, or Quest game launch.
 
