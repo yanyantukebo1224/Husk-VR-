@@ -40,6 +40,7 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 - The official 1.1.65 headers are vendored.
 - `HuskVROpenXRABI.cpp` compiles against the official negotiation header and checks the arm64 struct layout at compile time.
 - `loaderInfoSupportsRuntimeInterfaceV1` validates the loader-info envelope and interface-version range.
+- `tests/openxr_abi_smoke.cpp` covers null, valid, incompatible-version, wrong-struct, and undersized-struct inputs; run it with `sh scripts/test_openxr_abi.sh` on a host with Clang.
 
 ## What is deliberately not claimed
 
@@ -48,6 +49,8 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 - No OpenXR Instance, System, Session, Space, Swapchain, Frame, View, or Action implementation.
 - No Android RuntimeBroker/provider implementation.
 - No 6DoF, hand tracking, stereo compositor, or Quest game launch.
+
+The ABI smoke-test runner has been added but has **not yet been executed** in this environment. No Xcode build or physical-device test has been run.
 
 The next implementation step is the first real runtime dispatch slice: exported negotiation, `xrGetInstanceProcAddr`, extension enumeration, and a minimal `xrCreateInstance`/`xrDestroyInstance` lifecycle. That slice must be exercised by a loader/test client before it is considered complete.
 
