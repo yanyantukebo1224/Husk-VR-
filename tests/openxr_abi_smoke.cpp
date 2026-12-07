@@ -323,6 +323,7 @@ int main() {
     assert(std::fabs(locatedViews[1].pose.position.x - 0.032f) < 1.0e-4f);
 
     referenceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    referenceCreateInfo.poseInReferenceSpace.position.x = 0.0f;
     XrSpace viewSpace = XR_NULL_HANDLE;
     assert(createReferenceSpace(session, &referenceCreateInfo, &viewSpace) == XR_SUCCESS);
     locateInfo.space = viewSpace;
