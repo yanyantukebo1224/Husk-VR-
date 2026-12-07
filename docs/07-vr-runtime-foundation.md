@@ -63,8 +63,8 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 
 ## OpenXR implementation sequence
 
-1. Pin Khronos OpenXR-SDK and SDK-Source revisions; record license notices and hashes.
-2. Implement loader/runtime negotiation using the exact runtime interface version and ABI from that pinned source.
+1. **Complete:** pin Khronos OpenXR-SDK and SDK-Source revisions, vendor the generated headers, and retain the upstream license notice (see [08-openxr-upstream.md](08-openxr-upstream.md)).
+2. **In progress:** implement loader/runtime negotiation using the pinned runtime interface version and ABI. The arm64 ABI layout checks and loader-info compatibility helper exist; the exported negotiation entry point and command dispatch do not.
 3. Implement the minimum core object lifecycle: instance, system, session, spaces, swapchains, frame loop, views, and actions.
 4. Add deterministic conformance tests for invalid handles, invalid state transitions, extension enumeration, and frame ordering.
 5. Add iOS tracking provider and stereo compositor; expose only verified capabilities.
