@@ -3,6 +3,7 @@
 #define HUSK_VR_SYSTEM_PROVIDER_HPP
 
 #include "OpenXR/openxr.h"
+#include "HuskVRHeadsetCalibration.hpp"
 
 namespace husk::vr::openxr {
 
@@ -28,6 +29,7 @@ struct SystemDescriptor final {
     bool positionTracking = false;
     bool stereoPresentation = false;
     bool calibrationVerified = false;
+    HeadsetCalibration headsetCalibration{};
 };
 
 bool publishVerifiedSystemDescriptor(const SystemDescriptor& descriptor) noexcept;
