@@ -117,6 +117,9 @@ targets:
           # Security verifies the licence signature Minecraft's UI engine checks through Java's Signature class.
           - "-framework"
           - "Security"
+          # ARKit world tracking for the optional VR host provider.
+          - "-framework"
+          - "ARKit"
           # On-device pairing for Built-in StikJIT, built by scripts/build_rppairing_ios.sh.
           - "-lhusk_rppairing"
     dependencies:
