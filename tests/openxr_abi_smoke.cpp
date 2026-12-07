@@ -248,10 +248,6 @@ int main() {
     frameEndInfo.type = XR_TYPE_FRAME_END_INFO;
     frameEndInfo.displayTime = frameState.predictedDisplayTime;
     frameEndInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    assert(endFrame(session, &frameEndInfo) == XR_SUCCESS);
-    assert(endFrame(session, &frameEndInfo) == XR_ERROR_CALL_ORDER_INVALID);
-
-
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrEnumerateReferenceSpaces", &rawFunction) == XR_SUCCESS);
     auto enumerateSpaces = reinterpret_cast<PFN_xrEnumerateReferenceSpaces>(rawFunction);
@@ -316,6 +312,9 @@ int main() {
                      locatedViews[0].pose.position.x - 0.064f) < 1.0e-4f);
     assert(std::fabs(locatedViews[0].pose.position.z - 3.10f) < 1.0e-4f);
     assert(std::fabs(locatedViews[0].fov.angleLeft + 0.75f) < 1.0e-5f);
+
+    assert(endFrame(session, &frameEndInfo) == XR_SUCCESS);
+    assert(endFrame(session, &frameEndInfo) == XR_ERROR_CALL_ORDER_INVALID);
 
     referenceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
     XrSpace unsupportedSpace = XR_NULL_HANDLE;
