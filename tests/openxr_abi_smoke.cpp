@@ -3,6 +3,7 @@
 #include "HuskVRSystemProvider.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 
