@@ -6,6 +6,7 @@
 #include "HuskVRARKitProvider.h"
 
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 
@@ -14,6 +15,8 @@
     std::mutex _poseMutex;
     HuskVRARKitPose _latestPose;
     bool _hasPose;
+    int64_t _clockOffsetNs;
+    bool _hasClockOffset;
 }
 @property(nonatomic, strong) ARSession *session;
 @property(nonatomic, assign, getter=isRunning) BOOL running;
@@ -29,6 +32,8 @@
     if (self) {
         std::memset(&_latestPose, 0, sizeof(_latestPose));
         _hasPose = false;
+        _clockOffsetNs = 0;
+        _hasClockOffset = false;
     }
     return self;
 }
@@ -92,9 +97,10 @@
     pose.position_xyz[1] = position.y;
     pose.position_xyz[2] = position.z;
 
-    const double timestampNs = frame.timestamp * 1000000000.0;
-    pose.timestamp_ns = timestampNs > 0.0
-        ? static_cast<uint64_t>(timestampNs) : 0;
+    const double sensorTimestampNs = frame.timestamp * 1000000000.0;
+    const auto hostNow = std::chrono::steady_clock::now().time_since_epoch();
+    const int64_t hostNowNs =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(hostNow).count();
 
     switch (frame.camera.trackingState) {
         case ARTrackingStateNormal:
@@ -112,6 +118,16 @@
     }
 
     std::lock_guard<std::mutex> lock(_poseMutex);
+    if (std::isfinite(sensorTimestampNs) && sensorTimestampNs > 0.0) {
+        const int64_t sensorNs = static_cast<int64_t>(sensorTimestampNs);
+        if (!_hasClockOffset) {
+            _clockOffsetNs = hostNowNs - sensorNs;
+            _hasClockOffset = true;
+        }
+        const int64_t runtimeTimestampNs = sensorNs + _clockOffsetNs;
+        pose.timestamp_ns = runtimeTimestampNs > 0
+            ? static_cast<uint64_t>(runtimeTimestampNs) : 0;
+    }
     _latestPose = pose;
     _hasPose = true;
 }
