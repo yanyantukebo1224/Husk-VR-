@@ -179,6 +179,98 @@ int main() {
     assert(enumerateBlendModes(instance, systemId, viewConfig, 1, &blendCount, &blendMode) == XR_SUCCESS);
     assert(blendCount == 1 && blendMode == XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
 
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrCreateSession", &rawFunction) == XR_SUCCESS);
+    auto createSession = reinterpret_cast<PFN_xrCreateSession>(rawFunction);
+    XrSessionCreateInfo sessionCreateInfo{};
+    sessionCreateInfo.type = XR_TYPE_SESSION_CREATE_INFO;
+    sessionCreateInfo.systemId = systemId;
+    XrSession session = XR_NULL_HANDLE;
+    assert(createSession(instance, &sessionCreateInfo, &session) == XR_SUCCESS);
+    assert(session != XR_NULL_HANDLE);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrPollEvent", &rawFunction) == XR_SUCCESS);
+    auto pollEvent = reinterpret_cast<PFN_xrPollEvent>(rawFunction);
+    XrEventDataBuffer eventBuffer{};
+    eventBuffer.type = XR_TYPE_EVENT_DATA_BUFFER;
+    assert(pollEvent(instance, &eventBuffer) == XR_SUCCESS);
+    auto readyEvent = reinterpret_cast<const XrEventDataSessionStateChanged*>(&eventBuffer);
+    assert(readyEvent->type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED);
+    assert(readyEvent->session == session && readyEvent->state == XR_SESSION_STATE_READY);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrBeginSession", &rawFunction) == XR_SUCCESS);
+    auto beginSession = reinterpret_cast<PFN_xrBeginSession>(rawFunction);
+    XrSessionBeginInfo beginInfo{};
+    beginInfo.type = XR_TYPE_SESSION_BEGIN_INFO;
+    beginInfo.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    assert(beginSession(session, &beginInfo) == XR_SUCCESS);
+    assert(beginSession(session, &beginInfo) == XR_ERROR_SESSION_NOT_READY);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrWaitFrame", &rawFunction) == XR_SUCCESS);
+    auto waitFrame = reinterpret_cast<PFN_xrWaitFrame>(rawFunction);
+    XrFrameWaitInfo waitInfo{};
+    waitInfo.type = XR_TYPE_FRAME_WAIT_INFO;
+    XrFrameState frameState{};
+    frameState.type = XR_TYPE_FRAME_STATE;
+    assert(waitFrame(session, &waitInfo, &frameState) == XR_SUCCESS);
+    assert(frameState.predictedDisplayTime > 0);
+    assert(frameState.predictedDisplayPeriod > 0);
+    assert(frameState.shouldRender == XR_FALSE);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrBeginFrame", &rawFunction) == XR_SUCCESS);
+    auto beginFrame = reinterpret_cast<PFN_xrBeginFrame>(rawFunction);
+    XrFrameBeginInfo frameBeginInfo{};
+    frameBeginInfo.type = XR_TYPE_FRAME_BEGIN_INFO;
+    assert(beginFrame(session, &frameBeginInfo) == XR_SUCCESS);
+    assert(beginFrame(session, &frameBeginInfo) == XR_ERROR_CALL_ORDER_INVALID);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEndFrame", &rawFunction) == XR_SUCCESS);
+    auto endFrame = reinterpret_cast<PFN_xrEndFrame>(rawFunction);
+    XrFrameEndInfo frameEndInfo{};
+    frameEndInfo.type = XR_TYPE_FRAME_END_INFO;
+    frameEndInfo.displayTime = frameState.predictedDisplayTime;
+    frameEndInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    assert(endFrame(session, &frameEndInfo) == XR_SUCCESS);
+    assert(endFrame(session, &frameEndInfo) == XR_ERROR_CALL_ORDER_INVALID);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrRequestExitSession", &rawFunction) == XR_SUCCESS);
+    auto requestExitSession = reinterpret_cast<PFN_xrRequestExitSession>(rawFunction);
+    assert(requestExitSession(session) == XR_SUCCESS);
+
+    eventBuffer = {};
+    eventBuffer.type = XR_TYPE_EVENT_DATA_BUFFER;
+    assert(pollEvent(instance, &eventBuffer) == XR_SUCCESS);
+    auto syncEvent = reinterpret_cast<const XrEventDataSessionStateChanged*>(&eventBuffer);
+    assert(syncEvent->session == session && syncEvent->state == XR_SESSION_STATE_SYNCHRONIZED);
+    eventBuffer = {};
+    eventBuffer.type = XR_TYPE_EVENT_DATA_BUFFER;
+    assert(pollEvent(instance, &eventBuffer) == XR_SUCCESS);
+    auto stoppingEvent = reinterpret_cast<const XrEventDataSessionStateChanged*>(&eventBuffer);
+    assert(stoppingEvent->session == session && stoppingEvent->state == XR_SESSION_STATE_STOPPING);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEndSession", &rawFunction) == XR_SUCCESS);
+    auto endSession = reinterpret_cast<PFN_xrEndSession>(rawFunction);
+    assert(endSession(session) == XR_SUCCESS);
+    eventBuffer = {};
+    eventBuffer.type = XR_TYPE_EVENT_DATA_BUFFER;
+    assert(pollEvent(instance, &eventBuffer) == XR_SUCCESS);
+    auto exitingEvent = reinterpret_cast<const XrEventDataSessionStateChanged*>(&eventBuffer);
+    assert(exitingEvent->session == session && exitingEvent->state == XR_SESSION_STATE_EXITING);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrDestroySession", &rawFunction) == XR_SUCCESS);
+    auto destroySession = reinterpret_cast<PFN_xrDestroySession>(rawFunction);
+    assert(destroySession(session) == XR_SUCCESS);
+    assert(destroySession(session) == XR_ERROR_HANDLE_INVALID);
+
     systemInfo.formFactor = static_cast<XrFormFactor>(0);
     assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNSUPPORTED);
     assert(systemId == XR_NULL_SYSTEM_ID);
