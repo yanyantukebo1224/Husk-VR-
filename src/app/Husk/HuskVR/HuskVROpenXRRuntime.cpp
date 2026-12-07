@@ -279,6 +279,9 @@ XrResult XRAPI_CALL huskEnumerateViewConfigurationViews(
     return XR_SUCCESS;
 }
 
+XrPosef inversePose(const XrPosef& pose) noexcept;
+XrPosef composePose(const XrPosef& a, const XrPosef& b) noexcept;
+
 XrResult XRAPI_CALL huskLocateViews(
     XrSession session, const XrViewLocateInfo* locateInfo,
     XrViewState* viewState, uint32_t capacity, uint32_t* count,
@@ -294,7 +297,9 @@ XrResult XRAPI_CALL huskLocateViews(
         (capacity != 0 && views == nullptr)) return XR_ERROR_VALIDATION_FAILURE;
     if (locateInfo->viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
         return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
-    if (locateInfo->displayTime <= 0) return XR_ERROR_TIME_INVALID;
+    if (locateInfo->displayTime <= 0 ||
+        locateInfo->displayTime != session->lastFrame.predictedDisplayTimeNs)
+        return XR_ERROR_TIME_INVALID;
     if (!isKnownSpace(locateInfo->space) || locateInfo->space->session != session)
         return XR_ERROR_HANDLE_INVALID;
     *count = 2;
