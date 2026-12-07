@@ -67,14 +67,15 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 
 1. **Complete:** pin Khronos OpenXR-SDK and SDK-Source revisions, vendor the generated headers, and retain the upstream license notice (see [08-openxr-upstream.md](08-openxr-upstream.md)).
 2. **Complete (host smoke-tested):** implement loader/runtime negotiation using the pinned runtime interface version and ABI. The arm64 ABI layout checks, loader-info compatibility helper, exported negotiation entry point, and initial command dispatch are present. The GitHub Actions host smoke test passes.
-3. **System provider foundation added:** OpenXR system lookup, system properties, primary stereo view configuration, per-eye view limits, and opaque blend-mode enumeration now consume a validated provider descriptor. Host tests publish a synthetic descriptor only inside the test process. Production still returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a real headset calibration/display provider publishes verified data. Next implement Session lifecycle and frame loop.
-4. Add deterministic conformance tests for invalid handles, invalid state transitions, extension enumeration, and frame ordering.
-5. **Tracking provider source added (device validation pending):** add the ARKit world-tracking adapter behind a C ABI, then validate camera permission, pose continuity, coordinate convention, tracking-loss behavior, and latency on the target iPhone in the headset mount.
-6. **OpenXR System dispatch foundation added:** a verified `SystemDescriptor` gate now backs `xrGetSystem`, `xrGetSystemProperties`, primary-stereo view configuration, two eye-view dimensions, and opaque blend-mode enumeration. Host tests use an explicitly synthetic descriptor; production iOS remains unavailable until calibrated headset and tracking capabilities are actually published.
-7. Implement headset calibration (camera-to-eye-center transform, IPD, lens distortion, per-eye FOV/projection) and a Metal stereo compositor; expose an HMD System only after the complete presentation/tracking path is validated.
-8. Implement session lifecycle, spaces, frame timing, view location, and swapchain lifecycle.
-9. Integrate Android loader discovery and environment conventions expected by the target application package.
-10. Add Quest extension compatibility one extension at a time, based on actual game requirements.
+3. **System provider foundation added:** OpenXR system lookup, system properties, primary stereo view configuration, per-eye view limits, and opaque blend-mode enumeration now consume a validated provider descriptor. Host tests publish a synthetic descriptor only inside the test process. Production still returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a real headset calibration/display provider publishes verified data.
+4. **Session/frame-loop core added (platform-neutral):** `HuskVRSessionFrameLoop.hpp/.cpp` implements guarded Empty → Ready → Running → Stopping → Exiting lifecycle transitions and strict wait/begin/end frame ordering. It accepts a host-supplied monotonic timestamp and a configured nominal frame period; it does not yet expose OpenXR `xrCreateSession`, `xrWaitFrame`, `xrBeginFrame`, or `xrEndFrame` dispatch, generate runtime events, query a real display clock, or submit GPU work. A dedicated host smoke test covers state transitions, ordering, monotonic predicted times, and overflow rejection.
+5. Add OpenXR Session handle management, graphics-binding validation, event delivery, and `xrCreateSession` / `xrBeginSession` / `xrEndSession` dispatch around this tested core.
+6. **Tracking provider source added (device validation pending):** add the ARKit world-tracking adapter behind a C ABI, then validate camera permission, pose continuity, coordinate convention, tracking-loss behavior, and latency on the target iPhone in the headset mount.
+7. **OpenXR System dispatch foundation added:** a verified `SystemDescriptor` gate now backs `xrGetSystem`, `xrGetSystemProperties`, primary-stereo view configuration, two eye-view dimensions, and opaque blend-mode enumeration. Host tests use an explicitly synthetic descriptor; production iOS remains unavailable until calibrated headset and tracking capabilities are actually published.
+8. Implement headset calibration (camera-to-eye-center transform, IPD, lens distortion, per-eye FOV/projection) and a Metal stereo compositor; expose an HMD System only after the complete presentation/tracking path is validated.
+9. Implement spaces, predicted display timing from the real host clock, view location, and swapchain lifecycle.
+10. Integrate Android loader discovery and environment conventions expected by the target application package.
+11. Add Quest extension compatibility one extension at a time, based on actual game requirements.
 
 ## Acceptance gates
 
@@ -83,7 +84,7 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 | A. Native boundary | Xcode build for arm64 iOS simulator/device; no regression to standard Husk launch |
 | B. Runtime negotiation | Real OpenXR test app loads the runtime and creates/destroys an instance |
 | B2. System discovery | Physical viewer calibration publishes a verified descriptor; app queries system and stereo views |
-| C. Session | Session state transitions and frame loop pass tests |
+| C. Session | OpenXR Session API, state events, frame loop, and invalid-call tests pass |
 | D. Stereo | Both eye swapchains render and present on the physical target setup |
 | E. 6DoF | Physical-device pose trace has stable position and orientation with documented coordinate spaces |
 | F. Hands | All required hand joints update from real sensor input; confidence/loss behavior tested |
