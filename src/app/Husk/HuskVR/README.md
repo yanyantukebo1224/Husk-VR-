@@ -9,7 +9,8 @@ Current status:
 - The dispatch includes `xrGetInstanceProcAddr` for valid instances and distinguishes unsupported form factors from a temporarily unavailable HMD.
 - The current runtime exposes no extensions or API layers. `xrGetSystem` returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a verified physical HMD/system provider is connected; graphics, tracking, sessions, spaces, swapchains, and game launch remain unimplemented.
 - The host ABI/instance smoke tests pass in GitHub Actions; no Xcode or physical-device test has been completed.
-- No ARKit tracking, hand tracking, stereo compositor, Vulkan translation, Android guest-runtime bridge, or Quest game launch is implemented here yet.
+- `HuskVRARKitProvider.h/.mm` now provides an optional ARKit world-tracking adapter through a C ABI: start, stop, support query, and latest camera pose snapshot. It is not started automatically; camera permission is declared for VR mode.
+- The ARKit adapter is source-implemented but not yet Xcode-built or device-tested. It reports the camera pose, not the calibrated headset eye-center pose; no OpenXR System, hand tracking, stereo compositor, Vulkan translation, Android guest-runtime bridge, or Quest game launch is enabled yet.
 - The ordinary Husk UI and launch path remain unchanged.
 
 Keep platform frameworks out of public C headers. Swift and Objective-C++ may provide host adapters; the runtime core must remain testable without UIKit, ARKit, Metal, or Android headers.
