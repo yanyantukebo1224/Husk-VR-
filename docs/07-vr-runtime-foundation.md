@@ -48,7 +48,7 @@ The OpenXR loader and runtime are separate components. The loader locates and ne
 
 ## Important platform reality
 
-An ordinary iPhone is not a head-mounted display. ARKit can provide device pose tracking, but it does not automatically provide a calibrated binocular headset display, low-persistence scanout, headset-grade late latching, or tracked Touch controllers. iPhone camera hand tracking is a separate computer-vision subsystem and is not equivalent to Quest's native hand tracking. A 6DoF VR experience therefore needs a compatible optical/display arrangement and validated tracking inputs; software alone cannot create missing sensors or display optics.
+A phone-mounted VR viewer can provide the optical arrangement and split-screen viewing geometry for an iPhone-based headset. The host still has to calibrate lens distortion, eye separation, per-eye projection, focus, and the phone-to-head transform; the viewer itself does not provide electronic tracking. ARKit world tracking can supply 6DoF camera/device pose from visual-inertial odometry, but the camera must retain a usable view of the environment. The current provider reports the ARKit camera pose, not yet the calibrated headset eye-center pose. It does not provide tracked Touch controllers or Quest-equivalent hand joints. iPhone hand tracking is a separate vision subsystem and must be implemented and validated independently.
 
 Metal is the native iOS graphics API. Vulkan is not a native iOS API. If an Android game requires Vulkan, investigate a translation layer such as MoltenVK where technically and legally suitable, but validate the exact Vulkan feature/extension set and performance. Do not claim full Vulkan or Quest GPU parity.
 
@@ -56,6 +56,7 @@ Metal is the native iOS graphics API. Vulkan is not a native iOS API. If an Andr
 
 - `HuskVRTypes.h`: stable C ABI types shared by Swift/Objective-C++ and C++.
 - `HuskVRRuntime.hpp/.cpp`: platform-neutral lifecycle state model and capability reporting. This is not yet an OpenXR runtime implementation.
+- `HuskVRARKitProvider.h/.mm`: optional iOS host adapter exposing ARKit world-tracking pose through a platform-neutral C ABI. It is not started automatically and does not yet publish an OpenXR system.
 - `HuskVRHost.h`: host callbacks for monotonic time, tracking snapshots, and graphics integration; no UIKit/ARKit types cross the C ABI.
 - `HuskVR/README.md`: integration and test gates.
 
@@ -67,9 +68,10 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 2. **Complete (host smoke-tested):** implement loader/runtime negotiation using the pinned runtime interface version and ABI. The arm64 ABI layout checks, loader-info compatibility helper, exported negotiation entry point, and initial command dispatch are present. The GitHub Actions host smoke test passes.
 3. Implement a verified physical system provider, then the minimum core object lifecycle: instance, system properties, session, spaces, swapchains, frame loop, views, and actions. Do not create a synthetic production HMD merely to make session creation appear to work.
 4. Add deterministic conformance tests for invalid handles, invalid state transitions, extension enumeration, and frame ordering.
-5. Add iOS tracking provider and stereo compositor; expose only verified capabilities.
-6. Integrate Android loader discovery and environment conventions expected by the target application package.
-7. Add Quest extension compatibility one extension at a time, based on actual game requirements.
+5. **Tracking provider source added (device validation pending):** add the ARKit world-tracking adapter behind a C ABI, then validate camera permission, pose continuity, coordinate convention, tracking-loss behavior, and latency on the target iPhone in the headset mount.
+6. Implement headset calibration (camera-to-eye-center transform, IPD, lens distortion, per-eye FOV/projection) and a Metal stereo compositor; expose an HMD System only after the complete presentation/tracking path is validated.
+7. Integrate Android loader discovery and environment conventions expected by the target application package.
+8. Add Quest extension compatibility one extension at a time, based on actual game requirements.
 
 ## Acceptance gates
 
