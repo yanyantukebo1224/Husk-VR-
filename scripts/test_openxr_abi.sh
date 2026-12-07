@@ -12,6 +12,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRABI.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRRuntime.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRSystemProvider.cpp" \
+  "$ROOT/src/app/Husk/HuskVR/HuskVRSessionFrameLoop.cpp" \
   "$ROOT/tests/openxr_abi_smoke.cpp" \
   -o "$TMP/openxr_abi_smoke"
 
