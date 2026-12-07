@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <cstring>
@@ -20,6 +21,11 @@ struct XrSession_T {
     XrSessionState state;
     husk::vr::openxr::FrameTiming lastFrame{};
 };
+struct XrSpace_T {
+    XrSession session;
+    XrReferenceSpaceType type;
+    XrPosef poseInReferenceSpace;
+};
 
 namespace {
 constexpr uint64_t kInstanceMagic = 0x4855534B58523131ULL;
@@ -30,11 +36,18 @@ std::mutex gInstanceMutex;
 std::unordered_set<XrInstance> gInstances;
 std::mutex gSessionMutex;
 std::unordered_set<XrSession> gSessions;
+std::unordered_set<XrSpace> gSpaces;
 std::unordered_map<XrInstance, std::deque<XrEventDataSessionStateChanged>> gSessionEvents;
 
 int64_t monotonicNowNs() noexcept {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     return std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+}
+
+bool isKnownSpace(XrSpace space) noexcept {
+    if (space == XR_NULL_HANDLE) return false;
+    std::lock_guard<std::mutex> lock(gSessionMutex);
+    return gSpaces.find(space) != gSpaces.end();
 }
 
 bool isKnownSession(XrSession session) noexcept {
@@ -298,6 +311,126 @@ XrResult XRAPI_CALL huskGetInstanceProperties(
 }
 
 
+
+bool validPose(const XrPosef& pose) noexcept {
+    const float qx = pose.orientation.x, qy = pose.orientation.y;
+    const float qz = pose.orientation.z, qw = pose.orientation.w;
+    const float norm = qx*qx + qy*qy + qz*qz + qw*qw;
+    return std::isfinite(norm) && std::fabs(norm - 1.0f) < 0.01f &&
+        std::isfinite(pose.position.x) && std::isfinite(pose.position.y) &&
+        std::isfinite(pose.position.z);
+}
+
+XrQuaternionf multiplyQuaternion(const XrQuaternionf& a, const XrQuaternionf& b) noexcept {
+    return {
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
+    };
+}
+
+XrVector3f rotateVector(const XrQuaternionf& q, const XrVector3f& v) noexcept {
+    const XrQuaternionf p{v.x, v.y, v.z, 0.0f};
+    const XrQuaternionf inverse{-q.x, -q.y, -q.z, q.w};
+    const XrQuaternionf rotated = multiplyQuaternion(multiplyQuaternion(q, p), inverse);
+    return {rotated.x, rotated.y, rotated.z};
+}
+
+XrPosef inversePose(const XrPosef& pose) noexcept {
+    const XrQuaternionf inverse{-pose.orientation.x, -pose.orientation.y,
+                               -pose.orientation.z, pose.orientation.w};
+    const XrVector3f negative{-pose.position.x, -pose.position.y, -pose.position.z};
+    const XrVector3f position = rotateVector(inverse, negative);
+    return {inverse, position};
+}
+
+XrPosef composePose(const XrPosef& a, const XrPosef& b) noexcept {
+    const XrVector3f translated = rotateVector(a.orientation, b.position);
+    return {
+        multiplyQuaternion(a.orientation, b.orientation),
+        {a.position.x + translated.x, a.position.y + translated.y,
+         a.position.z + translated.z}
+    };
+}
+
+XrResult XRAPI_CALL huskEnumerateReferenceSpaces(
+    XrSession session, uint32_t capacity, uint32_t* count,
+    XrReferenceSpaceType* spaces) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (count == nullptr || (capacity != 0 && spaces == nullptr))
+        return XR_ERROR_VALIDATION_FAILURE;
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor))
+        return XR_ERROR_FORM_FACTOR_UNAVAILABLE;
+    const uint32_t supported = descriptor.positionTracking ? 2u : 1u;
+    *count = supported;
+    if (capacity == 0) return XR_SUCCESS;
+    if (capacity < supported) return XR_ERROR_SIZE_INSUFFICIENT;
+    spaces[0] = XR_REFERENCE_SPACE_TYPE_VIEW;
+    if (supported > 1) spaces[1] = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskCreateReferenceSpace(
+    XrSession session, const XrReferenceSpaceCreateInfo* info, XrSpace* output) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || output == nullptr ||
+        info->type != XR_TYPE_REFERENCE_SPACE_CREATE_INFO || info->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    *output = XR_NULL_HANDLE;
+    if (!validPose(info->poseInReferenceSpace)) return XR_ERROR_POSE_INVALID;
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor))
+        return XR_ERROR_FORM_FACTOR_UNAVAILABLE;
+    if (info->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL &&
+        !descriptor.positionTracking) return XR_ERROR_REFERENCE_SPACE_UNSUPPORTED;
+    if (info->referenceSpaceType != XR_REFERENCE_SPACE_TYPE_VIEW &&
+        info->referenceSpaceType != XR_REFERENCE_SPACE_TYPE_LOCAL)
+        return XR_ERROR_REFERENCE_SPACE_UNSUPPORTED;
+    XrSpace space = new (std::nothrow) XrSpace_T{
+        session, info->referenceSpaceType, info->poseInReferenceSpace};
+    if (space == nullptr) return XR_ERROR_OUT_OF_MEMORY;
+    try {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        gSpaces.insert(space);
+    } catch (...) {
+        delete space;
+        return XR_ERROR_OUT_OF_MEMORY;
+    }
+    *output = space;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskLocateSpace(
+    XrSpace space, XrSpace baseSpace, XrTime time, XrSpaceLocation* location) {
+    if (!isKnownSpace(space) || !isKnownSpace(baseSpace))
+        return XR_ERROR_HANDLE_INVALID;
+    if (location == nullptr || location->type != XR_TYPE_SPACE_LOCATION ||
+        location->next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    if (space->session != baseSpace->session) return XR_ERROR_HANDLE_INVALID;
+    if (time <= 0) return XR_ERROR_TIME_INVALID;
+    location->locationFlags = 0;
+    location->pose = XrPosef{{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+    if (space->type != baseSpace->type) return XR_SUCCESS;
+    location->pose = composePose(inversePose(baseSpace->poseInReferenceSpace),
+                                 space->poseInReferenceSpace);
+    location->locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+                              XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    /* Valid static transform only; tracked bits require a live provider sample. */
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskDestroySpace(XrSpace space) {
+    if (!isKnownSpace(space)) return XR_ERROR_HANDLE_INVALID;
+    {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        gSpaces.erase(space);
+    }
+    delete space;
+    return XR_SUCCESS;
+}
+
 XrResult XRAPI_CALL huskCreateSession(
     XrInstance instance, const XrSessionCreateInfo* info, XrSession* output) {
     if (!isKnownInstance(instance)) return XR_ERROR_HANDLE_INVALID;
@@ -339,6 +472,9 @@ XrResult XRAPI_CALL huskDestroySession(XrSession session) {
         return XR_ERROR_CALL_ORDER_INVALID;
     {
         std::lock_guard<std::mutex> lock(gSessionMutex);
+        for (XrSpace space : gSpaces) {
+            if (space->session == session) return XR_ERROR_CALL_ORDER_INVALID;
+        }
         gSessions.erase(session);
         auto& events = gSessionEvents[session->instance];
         events.erase(std::remove_if(events.begin(), events.end(),
@@ -478,6 +614,10 @@ XrResult XRAPI_CALL huskGetInstanceProcAddr(
     HUSK_MAP_INSTANCE("xrEnumerateViewConfigurationViews", huskEnumerateViewConfigurationViews)
     HUSK_MAP_INSTANCE("xrEnumerateEnvironmentBlendModes", huskEnumerateEnvironmentBlendModes)
     HUSK_MAP_INSTANCE("xrGetInstanceProperties", huskGetInstanceProperties)
+    HUSK_MAP_INSTANCE("xrEnumerateReferenceSpaces", huskEnumerateReferenceSpaces)
+    HUSK_MAP_INSTANCE("xrCreateReferenceSpace", huskCreateReferenceSpace)
+    HUSK_MAP_INSTANCE("xrLocateSpace", huskLocateSpace)
+    HUSK_MAP_INSTANCE("xrDestroySpace", huskDestroySpace)
     HUSK_MAP_INSTANCE("xrCreateSession", huskCreateSession)
     HUSK_MAP_INSTANCE("xrDestroySession", huskDestroySession)
     HUSK_MAP_INSTANCE("xrBeginSession", huskBeginSession)
