@@ -14,7 +14,8 @@ constexpr XrTime kMaximumSampleAgeNs = 100000000; // 100 ms
 }
 
 bool publishTrackingSnapshot(const HuskVRPose& pose, XrTime sampleTime) noexcept {
-    if (sampleTime <= 0 || pose.orientation_valid == 0 ||
+    if (sampleTime <= 0 || pose.timestamp_ns != static_cast<uint64_t>(sampleTime) ||
+        pose.orientation_valid == 0 ||
         pose.position_valid == 0 || pose.timestamp_ns == 0) return false;
     float normSquared = 0.0f;
     for (float value : pose.orientation) {
