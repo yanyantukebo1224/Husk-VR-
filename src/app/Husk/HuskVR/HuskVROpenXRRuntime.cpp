@@ -3,12 +3,14 @@
 #include "HuskVRSystemProvider.hpp"
 #include "HuskVRSessionFrameLoop.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <deque>
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <unordered_map>
 #include <unordered_set>
 
 struct XrInstance_T { uint64_t magic; };
