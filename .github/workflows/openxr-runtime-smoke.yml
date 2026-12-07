@@ -17,3 +17,21 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: Run OpenXR ABI and instance tests
         run: sh scripts/test_openxr_abi.sh
+
+  ios-host-compile:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile ARKit host provider for iOS arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang++ \
+            -std=c++17 -fobjc-arc -fblocks -fmodules \
+            -Wall -Wextra -Werror \
+            -arch arm64 -miphoneos-version-min=15.5 \
+            -isysroot "$SDK" \
+            -Isrc/app/Husk/HuskVR \
+            -c src/app/Husk/HuskVR/HuskVRARKitProvider.mm \
+            -o "$RUNNER_TEMP/HuskVRARKitProvider.o"
