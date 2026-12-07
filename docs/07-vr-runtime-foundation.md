@@ -95,3 +95,12 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 | H. Game compatibility | Named, legally obtained Quest title reaches interactive gameplay on the physical setup |
 
 No gate is complete by documentation or compilation alone. Record device model, OS build, runtime revision, test application, logs, and known limitations for every pass.
+
+
+## Latest implementation update
+
+- `HuskVRTrackingSnapshot.hpp/.cpp` stores validated 6DoF samples in the runtime monotonic `XrTime` domain. Platform adapters must explicitly convert their sensor clock before publishing.
+- The verified system descriptor now includes the complete measured headset calibration (camera-to-head transform, IPD, per-eye FOV, and eye dimensions). Descriptor publication is rejected if the optical calibration is incomplete or inconsistent.
+- `xrLocateViews` is now dispatched for primary stereo. It requires an active frame, a same-session base space, verified calibration, and a fresh tracking snapshot. It returns two eye poses in `LOCAL` or `VIEW` base space and reports valid/tracked flags only when a valid sample is available. Missing or stale samples fail rather than generating a synthetic pose.
+- The ARKit adapter is not yet wired to the runtime snapshot: its sensor timestamp must first be mapped into the runtime monotonic clock domain. Camera permission, physical viewer calibration, and mounted-device tracking validation remain open.
+- **Next milestone: Metal compositor.** Connect a native Metal stereo presentation backend, then implement graphics requirements, swapchain image ownership/lifecycle, and real display pacing. Do not advertise a graphics extension or set `shouldRender` until the complete present path works.
