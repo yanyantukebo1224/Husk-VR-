@@ -118,6 +118,9 @@ int main() {
     descriptor.positionTracking = true;
     descriptor.stereoPresentation = true;
     descriptor.calibrationVerified = true;
+    auto invalidDescriptor = descriptor;
+    invalidDescriptor.positionTracking = false;
+    assert(!husk::vr::openxr::publishVerifiedSystemDescriptor(invalidDescriptor));
     assert(husk::vr::openxr::publishVerifiedSystemDescriptor(descriptor));
 
     assert(getSystem(instance, &systemInfo, &systemId) == XR_SUCCESS);
@@ -159,6 +162,16 @@ int main() {
     assert(eyeViews[1].recommendedImageRectHeight == descriptor.recommendedEyeHeight);
 
     rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrGetViewConfigurationProperties", &rawFunction) == XR_SUCCESS);
+    auto getViewProperties =
+        reinterpret_cast<PFN_xrGetViewConfigurationProperties>(rawFunction);
+    XrViewConfigurationProperties viewProperties{};
+    viewProperties.type = XR_TYPE_VIEW_CONFIGURATION_PROPERTIES;
+    assert(getViewProperties(instance, systemId, viewConfig, &viewProperties) == XR_SUCCESS);
+    assert(viewProperties.viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO);
+    assert(viewProperties.fovMutable == XR_FALSE);
+
+    rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrEnumerateEnvironmentBlendModes", &rawFunction) == XR_SUCCESS);
     auto enumerateBlendModes = reinterpret_cast<PFN_xrEnumerateEnvironmentBlendModes>(rawFunction);
     XrEnvironmentBlendMode blendMode{};
@@ -168,6 +181,10 @@ int main() {
 
     systemInfo.formFactor = static_cast<XrFormFactor>(0);
     assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNSUPPORTED);
+    assert(systemId == XR_NULL_SYSTEM_ID);
+    husk::vr::openxr::clearSystemDescriptor();
+    systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNAVAILABLE);
     assert(systemId == XR_NULL_SYSTEM_ID);
 
     rawFunction = nullptr;
