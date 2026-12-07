@@ -86,6 +86,24 @@ int main() {
     assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNAVAILABLE);
     assert(systemId == XR_NULL_SYSTEM_ID);
 
+    systemInfo.formFactor = static_cast<XrFormFactor>(0);
+    assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNSUPPORTED);
+    assert(systemId == XR_NULL_SYSTEM_ID);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrGetInstanceProcAddr", &rawFunction) ==
+           XR_SUCCESS);
+    assert(rawFunction != nullptr);
+
+    rawFunction = reinterpret_cast<PFN_xrVoidFunction>(1);
+    assert(request.getInstanceProcAddr(instance, "xrDefinitelyNotAFunction", &rawFunction) ==
+           XR_ERROR_FUNCTION_UNSUPPORTED);
+    assert(rawFunction == nullptr);
+
+    assert(request.getInstanceProcAddr(
+               XR_NULL_HANDLE, "xrDefinitelyNotAFunction", &rawFunction) ==
+           XR_ERROR_HANDLE_INVALID);
+
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrGetInstanceProperties", &rawFunction) ==
            XR_SUCCESS);
