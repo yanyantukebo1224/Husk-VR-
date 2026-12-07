@@ -44,15 +44,14 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 
 ## What is deliberately not claimed
 
-- No exported `xrNegotiateLoaderRuntimeInterface` symbol yet.
-- No `xrGetInstanceProcAddr` dispatch table.
-- No OpenXR Instance, System, Session, Space, Swapchain, Frame, View, or Action implementation.
+- The exported `xrNegotiateLoaderRuntimeInterface` entry point is implemented for Runtime Interface v1 and OpenXR API 1.1.
+- `xrGetInstanceProcAddr` dispatches the implemented core commands.
+- Implemented commands: `xrEnumerateApiLayerProperties`, `xrEnumerateInstanceExtensionProperties`, `xrCreateInstance`, `xrDestroyInstance`, `xrGetInstanceProperties`, and `xrPollEvent`.
+- The runtime reports zero API layers and zero extensions. It does not yet expose a system/HMD, session, spaces, swapchains, frame loop, views, or actions.
 - No Android RuntimeBroker/provider implementation.
 - No 6DoF, hand tracking, stereo compositor, or Quest game launch.
 
-The ABI smoke-test runner has been added but has **not yet been executed** in this environment. No Xcode build or physical-device test has been run.
-
-The next implementation step is the first real runtime dispatch slice: exported negotiation, `xrGetInstanceProcAddr`, extension enumeration, and a minimal `xrCreateInstance`/`xrDestroyInstance` lifecycle. That slice must be exercised by a loader/test client before it is considered complete.
+The expanded ABI/runtime smoke-test runner has been added but has **not yet been executed** in this environment. No Xcode build, real Khronos Loader integration, or physical-device test has been run. The next implementation step is to run the host smoke tests, correct any ABI/runtime defects, then connect a real loader/test client and proceed to system/session/graphics.
 
 ## Why the stock loader is not the first step
 
