@@ -54,7 +54,7 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 - No Android RuntimeBroker/provider implementation.
 - No 6DoF, hand tracking, stereo compositor, or Quest game launch.
 
-The expanded ABI/runtime smoke-test runner has been executed by GitHub Actions for the branch head and passed. No Xcode build, real Khronos Loader integration, or physical-device test has been run. The next implementation step is to connect a verified iOS presentation/tracking provider before enabling system/session/frame functionality.
+The expanded ABI/runtime smoke-test runner has passed in GitHub Actions. An ARKit world-tracking host adapter has now been added behind a platform-neutral C ABI, but its Objective-C++ compilation, camera permission flow, and pose output have not yet been validated by an Xcode build or on a physical iPhone. The provider reports the ARKit camera pose only; it is not yet calibrated to the headset eye center and does not create an OpenXR HMD System. No real Khronos Loader integration or physical-device test has been run.
 
 ## Why the stock loader is not the first step
 
