@@ -1,6 +1,6 @@
 # OpenXR upstream contract and pin
 
-Status: **Khronos headers pinned; runtime implementation not yet present.**
+Status: **Khronos headers pinned; initial runtime negotiation and instance dispatch implemented and host-smoke-tested.**
 
 ## Upstream pin
 
@@ -45,7 +45,8 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 ## Implemented slice
 
 - The exported `xrNegotiateLoaderRuntimeInterface` entry point is implemented for Runtime Interface v1 and OpenXR API 1.1.
-- `xrGetInstanceProcAddr` dispatches the implemented core commands.
+- `xrGetInstanceProcAddr` dispatches the implemented core commands, including itself for a valid instance, and follows the null-instance lookup restrictions.
+- Unsupported form factors return `XR_ERROR_FORM_FACTOR_UNSUPPORTED`; the supported HMD form factor returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a verified physical provider is connected.
 - Implemented commands: `xrEnumerateApiLayerProperties`, `xrEnumerateInstanceExtensionProperties`, `xrCreateInstance`, `xrDestroyInstance`, `xrGetInstanceProperties`, `xrGetSystem`, and `xrPollEvent`.
 - The runtime reports zero API layers and zero extensions. `xrGetSystem` is present and explicitly returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` because no physical HMD/system provider is connected. Session, spaces, swapchains, frame loop, views, and actions are not implemented.
 ## Not implemented yet
@@ -53,7 +54,7 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 - No Android RuntimeBroker/provider implementation.
 - No 6DoF, hand tracking, stereo compositor, or Quest game launch.
 
-The expanded ABI/runtime smoke-test runner has been added but has **not yet been executed** in this environment. No Xcode build, real Khronos Loader integration, or physical-device test has been run. The next implementation step is to run the host smoke tests, correct any ABI/runtime defects, then connect a real loader/test client and proceed to system/session/graphics.
+The expanded ABI/runtime smoke-test runner has been executed by GitHub Actions for the branch head and passed. No Xcode build, real Khronos Loader integration, or physical-device test has been run. The next implementation step is to connect a verified iOS presentation/tracking provider before enabling system/session/frame functionality.
 
 ## Why the stock loader is not the first step
 
