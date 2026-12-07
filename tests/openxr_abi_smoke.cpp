@@ -239,6 +239,55 @@ int main() {
     assert(endFrame(session, &frameEndInfo) == XR_SUCCESS);
     assert(endFrame(session, &frameEndInfo) == XR_ERROR_CALL_ORDER_INVALID);
 
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEnumerateReferenceSpaces", &rawFunction) == XR_SUCCESS);
+    auto enumerateSpaces = reinterpret_cast<PFN_xrEnumerateReferenceSpaces>(rawFunction);
+    uint32_t referenceSpaceCount = 0;
+    assert(enumerateSpaces(session, 0, &referenceSpaceCount, nullptr) == XR_SUCCESS);
+    assert(referenceSpaceCount == 2);
+    XrReferenceSpaceType referenceSpaceTypes[2]{};
+    assert(enumerateSpaces(session, 2, &referenceSpaceCount, referenceSpaceTypes) == XR_SUCCESS);
+    assert(referenceSpaceTypes[0] == XR_REFERENCE_SPACE_TYPE_VIEW);
+    assert(referenceSpaceTypes[1] == XR_REFERENCE_SPACE_TYPE_LOCAL);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrCreateReferenceSpace", &rawFunction) == XR_SUCCESS);
+    auto createReferenceSpace = reinterpret_cast<PFN_xrCreateReferenceSpace>(rawFunction);
+    XrReferenceSpaceCreateInfo referenceCreateInfo{};
+    referenceCreateInfo.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
+    referenceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    referenceCreateInfo.poseInReferenceSpace.orientation.w = 1.0f;
+    XrSpace localOrigin = XR_NULL_HANDLE;
+    assert(createReferenceSpace(session, &referenceCreateInfo, &localOrigin) == XR_SUCCESS);
+    referenceCreateInfo.poseInReferenceSpace.position.x = 1.0f;
+    XrSpace offsetLocal = XR_NULL_HANDLE;
+    assert(createReferenceSpace(session, &referenceCreateInfo, &offsetLocal) == XR_SUCCESS);
+    referenceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
+    XrSpace unsupportedSpace = XR_NULL_HANDLE;
+    assert(createReferenceSpace(session, &referenceCreateInfo, &unsupportedSpace) ==
+           XR_ERROR_REFERENCE_SPACE_UNSUPPORTED);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrLocateSpace", &rawFunction) == XR_SUCCESS);
+    auto locateSpace = reinterpret_cast<PFN_xrLocateSpace>(rawFunction);
+    XrSpaceLocation spaceLocation{};
+    spaceLocation.type = XR_TYPE_SPACE_LOCATION;
+    assert(locateSpace(offsetLocal, localOrigin, frameState.predictedDisplayTime,
+                       &spaceLocation) == XR_SUCCESS);
+    assert((spaceLocation.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0);
+    assert((spaceLocation.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) == 0);
+    assert(std::fabs(spaceLocation.pose.position.x - 1.0f) < 0.0001f);
+    spaceLocation = {};
+    spaceLocation.type = XR_TYPE_SPACE_LOCATION;
+    assert(locateSpace(localOrigin, offsetLocal, frameState.predictedDisplayTime,
+                       &spaceLocation) == XR_SUCCESS);
+    assert(std::fabs(spaceLocation.pose.position.x + 1.0f) < 0.0001f);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrDestroySpace", &rawFunction) == XR_SUCCESS);
+    auto destroySpace = reinterpret_cast<PFN_xrDestroySpace>(rawFunction);
+
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrRequestExitSession", &rawFunction) == XR_SUCCESS);
     auto requestExitSession = reinterpret_cast<PFN_xrRequestExitSession>(rawFunction);
@@ -268,6 +317,10 @@ int main() {
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrDestroySession", &rawFunction) == XR_SUCCESS);
     auto destroySession = reinterpret_cast<PFN_xrDestroySession>(rawFunction);
+    assert(destroySession(session) == XR_ERROR_CALL_ORDER_INVALID);
+    assert(destroySpace(offsetLocal) == XR_SUCCESS);
+    assert(destroySpace(localOrigin) == XR_SUCCESS);
+    assert(destroySpace(localOrigin) == XR_ERROR_HANDLE_INVALID);
     assert(destroySession(session) == XR_SUCCESS);
     assert(destroySession(session) == XR_ERROR_HANDLE_INVALID);
 
