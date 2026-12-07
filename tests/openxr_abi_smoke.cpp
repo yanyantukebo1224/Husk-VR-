@@ -77,6 +77,16 @@ int main() {
     assert(instance != XR_NULL_HANDLE);
 
     rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrGetSystem", &rawFunction) == XR_SUCCESS);
+    auto getSystem = reinterpret_cast<PFN_xrGetSystem>(rawFunction);
+    XrSystemGetInfo systemInfo{};
+    systemInfo.type = XR_TYPE_SYSTEM_GET_INFO;
+    systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    XrSystemId systemId = 0;
+    assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNAVAILABLE);
+    assert(systemId == XR_NULL_SYSTEM_ID);
+
+    rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrGetInstanceProperties", &rawFunction) ==
            XR_SUCCESS);
     auto getProperties = reinterpret_cast<PFN_xrGetInstanceProperties>(rawFunction);
