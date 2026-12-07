@@ -64,8 +64,8 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 ## OpenXR implementation sequence
 
 1. **Complete:** pin Khronos OpenXR-SDK and SDK-Source revisions, vendor the generated headers, and retain the upstream license notice (see [08-openxr-upstream.md](08-openxr-upstream.md)).
-2. **In progress:** implement loader/runtime negotiation using the pinned runtime interface version and ABI. The arm64 ABI layout checks and loader-info compatibility helper exist; the exported negotiation entry point and command dispatch do not.
-3. Implement the minimum core object lifecycle: instance, system, session, spaces, swapchains, frame loop, views, and actions.
+2. **Complete (host smoke-tested):** implement loader/runtime negotiation using the pinned runtime interface version and ABI. The arm64 ABI layout checks, loader-info compatibility helper, exported negotiation entry point, and initial command dispatch are present. The GitHub Actions host smoke test passes.
+3. Implement a verified physical system provider, then the minimum core object lifecycle: instance, system properties, session, spaces, swapchains, frame loop, views, and actions. Do not create a synthetic production HMD merely to make session creation appear to work.
 4. Add deterministic conformance tests for invalid handles, invalid state transitions, extension enumeration, and frame ordering.
 5. Add iOS tracking provider and stereo compositor; expose only verified capabilities.
 6. Integrate Android loader discovery and environment conventions expected by the target application package.
