@@ -47,7 +47,7 @@ Therefore this project will not copy the Android runtime manifest mechanism and 
 - The exported `xrNegotiateLoaderRuntimeInterface` entry point is implemented for Runtime Interface v1 and OpenXR API 1.1.
 - `xrGetInstanceProcAddr` dispatches the implemented core commands.
 - Implemented commands: `xrEnumerateApiLayerProperties`, `xrEnumerateInstanceExtensionProperties`, `xrCreateInstance`, `xrDestroyInstance`, `xrGetInstanceProperties`, and `xrPollEvent`.
-- The runtime reports zero API layers and zero extensions. It does not yet expose a system/HMD, session, spaces, swapchains, frame loop, views, or actions.
+- The runtime reports zero API layers and zero extensions. `xrGetSystem` is present and explicitly returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` because no physical HMD/system provider is connected. Session, spaces, swapchains, frame loop, views, and actions are not implemented.
 - No Android RuntimeBroker/provider implementation.
 - No 6DoF, hand tracking, stereo compositor, or Quest game launch.
 
