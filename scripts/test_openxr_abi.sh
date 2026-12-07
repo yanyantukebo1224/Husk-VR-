@@ -19,4 +19,4 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   -o "$TMP/openxr_abi_smoke"
 
 "$TMP/openxr_abi_smoke"
-echo "OpenXR runtime negotiation and instance smoke tests passed."
+echo "OpenXR negotiation, session, reference-space, and stereo-view smoke tests passed."
