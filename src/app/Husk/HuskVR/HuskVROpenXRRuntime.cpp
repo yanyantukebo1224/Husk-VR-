@@ -1,15 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "HuskVROpenXRABI.hpp"
 #include "HuskVRSystemProvider.hpp"
+#include "HuskVRSessionFrameLoop.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <deque>
 #include <cstring>
 #include <mutex>
 #include <new>
 #include <unordered_set>
 
-struct XrInstance_T {
-    uint64_t magic;
+struct XrInstance_T { uint64_t magic; };
+struct XrSession_T {
+    XrInstance instance;
+    husk::vr::openxr::SessionFrameLoop frameLoop;
+    XrSessionState state;
+    husk::vr::openxr::FrameTiming lastFrame{};
 };
 
 namespace {
@@ -19,6 +26,32 @@ constexpr char kRuntimeName[] = "Husk OpenXR Runtime";
 
 std::mutex gInstanceMutex;
 std::unordered_set<XrInstance> gInstances;
+std::mutex gSessionMutex;
+std::unordered_set<XrSession> gSessions;
+std::unordered_map<XrInstance, std::deque<XrEventDataSessionStateChanged>> gSessionEvents;
+
+int64_t monotonicNowNs() noexcept {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+}
+
+bool isKnownSession(XrSession session) noexcept {
+    if (session == XR_NULL_HANDLE) return false;
+    std::lock_guard<std::mutex> lock(gSessionMutex);
+    return gSessions.find(session) != gSessions.end();
+}
+
+void queueSessionState(XrSession session, XrSessionState state) {
+    XrEventDataSessionStateChanged event{};
+    event.type = XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED;
+    event.session = session;
+    event.state = state;
+    event.time = monotonicNowNs();
+    std::lock_guard<std::mutex> lock(gSessionMutex);
+    auto found = gSessionEvents.find(session->instance);
+    if (found != gSessionEvents.end()) found->second.push_back(event);
+    session->state = state;
+}
 
 bool isKnownInstance(XrInstance instance) noexcept {
     if (instance == XR_NULL_HANDLE) return false;
@@ -104,6 +137,13 @@ XrResult XRAPI_CALL huskCreateInstance(
 XrResult XRAPI_CALL huskDestroyInstance(XrInstance instance) {
     if (instance == XR_NULL_HANDLE) return XR_ERROR_HANDLE_INVALID;
 
+    {
+        std::lock_guard<std::mutex> sessionLock(gSessionMutex);
+        for (XrSession session : gSessions) {
+            if (session->instance == instance) return XR_ERROR_CALL_ORDER_INVALID;
+        }
+        gSessionEvents.erase(instance);
+    }
     {
         std::lock_guard<std::mutex> lock(gInstanceMutex);
         const auto found = gInstances.find(instance);
@@ -255,12 +295,152 @@ XrResult XRAPI_CALL huskGetInstanceProperties(
     return XR_SUCCESS;
 }
 
+
+XrResult XRAPI_CALL huskCreateSession(
+    XrInstance instance, const XrSessionCreateInfo* info, XrSession* output) {
+    if (!isKnownInstance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || output == nullptr ||
+        info->type != XR_TYPE_SESSION_CREATE_INFO || info->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    *output = XR_NULL_HANDLE;
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor) ||
+        info->systemId != descriptor.systemId) return XR_ERROR_SYSTEM_INVALID;
+    XrSession session = new (std::nothrow) XrSession_T{
+        instance, husk::vr::openxr::SessionFrameLoop{}, XR_SESSION_STATE_READY, {}};
+    if (session == nullptr) return XR_ERROR_OUT_OF_MEMORY;
+    if (!session->frameLoop.create(info->systemId)) {
+        delete session; return XR_ERROR_RUNTIME_FAILURE;
+    }
+    try {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        gSessions.insert(session);
+        gSessionEvents[instance].push_back(XrEventDataSessionStateChanged{
+            XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED, nullptr, session,
+            XR_SESSION_STATE_READY, monotonicNowNs()});
+    } catch (...) {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        gSessions.erase(session);
+        delete session;
+        return XR_ERROR_OUT_OF_MEMORY;
+    }
+    *output = session;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskDestroySession(XrSession session) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (session->state == XR_SESSION_STATE_SYNCHRONIZED ||
+        session->state == XR_SESSION_STATE_VISIBLE ||
+        session->state == XR_SESSION_STATE_FOCUSED ||
+        session->frameLoop.framePhase() != husk::vr::openxr::FramePhase::Idle)
+        return XR_ERROR_CALL_ORDER_INVALID;
+    {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        gSessions.erase(session);
+        auto& events = gSessionEvents[session->instance];
+        events.erase(std::remove_if(events.begin(), events.end(),
+            [session](const XrEventDataSessionStateChanged& e) { return e.session == session; }),
+            events.end());
+    }
+    session->frameLoop.destroy();
+    delete session;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskBeginSession(
+    XrSession session, const XrSessionBeginInfo* info) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || info->type != XR_TYPE_SESSION_BEGIN_INFO || info->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (info->primaryViewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+        return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    if (session->state != XR_SESSION_STATE_READY || !session->frameLoop.begin())
+        return XR_ERROR_SESSION_NOT_READY;
+    queueSessionState(session, XR_SESSION_STATE_SYNCHRONIZED);
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskRequestExitSession(XrSession session) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (session->state != XR_SESSION_STATE_SYNCHRONIZED ||
+        !session->frameLoop.requestExit()) return XR_ERROR_SESSION_NOT_RUNNING;
+    queueSessionState(session, XR_SESSION_STATE_STOPPING);
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskEndSession(XrSession session) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (session->state != XR_SESSION_STATE_STOPPING)
+        return XR_ERROR_SESSION_NOT_STOPPING;
+    if (!session->frameLoop.end()) return XR_ERROR_CALL_ORDER_INVALID;
+    queueSessionState(session, XR_SESSION_STATE_EXITING);
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskWaitFrame(
+    XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || state == nullptr ||
+        info->type != XR_TYPE_FRAME_WAIT_INFO || info->next != nullptr ||
+        state->type != XR_TYPE_FRAME_STATE || state->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (session->state != XR_SESSION_STATE_SYNCHRONIZED)
+        return XR_ERROR_SESSION_NOT_RUNNING;
+    husk::vr::openxr::FrameTiming timing{};
+    if (!session->frameLoop.waitFrame(monotonicNowNs(), timing))
+        return XR_ERROR_CALL_ORDER_INVALID;
+    session->lastFrame = timing;
+    state->predictedDisplayTime = timing.predictedDisplayTimeNs;
+    state->predictedDisplayPeriod = timing.predictedDisplayPeriodNs;
+    /* No verified compositor is connected yet: timing is available, rendering is not. */
+    state->shouldRender = XR_FALSE;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskBeginFrame(
+    XrSession session, const XrFrameBeginInfo* info) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || info->type != XR_TYPE_FRAME_BEGIN_INFO || info->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (session->state != XR_SESSION_STATE_SYNCHRONIZED)
+        return XR_ERROR_SESSION_NOT_RUNNING;
+    return session->frameLoop.beginFrame() ? XR_SUCCESS : XR_ERROR_CALL_ORDER_INVALID;
+}
+
+XrResult XRAPI_CALL huskEndFrame(
+    XrSession session, const XrFrameEndInfo* info) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || info->type != XR_TYPE_FRAME_END_INFO || info->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (session->state != XR_SESSION_STATE_SYNCHRONIZED)
+        return XR_ERROR_SESSION_NOT_RUNNING;
+    if (info->environmentBlendMode != XR_ENVIRONMENT_BLEND_MODE_OPAQUE)
+        return XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED;
+    if (info->layerCount != 0 || info->layers != nullptr)
+        return XR_ERROR_LAYER_INVALID;
+    if (info->displayTime != session->lastFrame.predictedDisplayTimeNs)
+        return XR_ERROR_TIME_INVALID;
+    return session->frameLoop.endFrame() ? XR_SUCCESS : XR_ERROR_CALL_ORDER_INVALID;
+}
+
 XrResult XRAPI_CALL huskPollEvent(
     XrInstance instance, XrEventDataBuffer* eventData) {
     if (!isKnownInstance(instance)) return XR_ERROR_HANDLE_INVALID;
     if (eventData == nullptr || eventData->type != XR_TYPE_EVENT_DATA_BUFFER ||
         eventData->next != nullptr) {
         return XR_ERROR_VALIDATION_FAILURE;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        auto found = gSessionEvents.find(instance);
+        if (found != gSessionEvents.end() && !found->second.empty()) {
+            const auto event = found->second.front();
+            found->second.pop_front();
+            std::memset(eventData, 0, sizeof(*eventData));
+            std::memcpy(eventData, &event, sizeof(event));
+            return XR_SUCCESS;
+        }
     }
     return XR_EVENT_UNAVAILABLE;
 }
@@ -296,6 +476,14 @@ XrResult XRAPI_CALL huskGetInstanceProcAddr(
     HUSK_MAP_INSTANCE("xrEnumerateViewConfigurationViews", huskEnumerateViewConfigurationViews)
     HUSK_MAP_INSTANCE("xrEnumerateEnvironmentBlendModes", huskEnumerateEnvironmentBlendModes)
     HUSK_MAP_INSTANCE("xrGetInstanceProperties", huskGetInstanceProperties)
+    HUSK_MAP_INSTANCE("xrCreateSession", huskCreateSession)
+    HUSK_MAP_INSTANCE("xrDestroySession", huskDestroySession)
+    HUSK_MAP_INSTANCE("xrBeginSession", huskBeginSession)
+    HUSK_MAP_INSTANCE("xrEndSession", huskEndSession)
+    HUSK_MAP_INSTANCE("xrRequestExitSession", huskRequestExitSession)
+    HUSK_MAP_INSTANCE("xrWaitFrame", huskWaitFrame)
+    HUSK_MAP_INSTANCE("xrBeginFrame", huskBeginFrame)
+    HUSK_MAP_INSTANCE("xrEndFrame", huskEndFrame)
     HUSK_MAP_INSTANCE("xrPollEvent", huskPollEvent)
 
 #undef HUSK_MAP_GLOBAL
