@@ -106,6 +106,9 @@ void husk_balloon_set_bytes(int64_t target_bytes);
 /* --- On-device pairing for Built-in StikJIT (JITPairing.swift) --- */
 #include "HuskRPPairing.h"
 
+/* iOS-native VR host provider (ARKit tracking). */
+#include "HuskVR/HuskVRARKitProvider.h"
+
 /* --- The experimental translation layer --- */
 /* Compiled into the app itself, not into the QEMU library: see
    docs/04-translation-layer.md for why the two are kept apart. */
