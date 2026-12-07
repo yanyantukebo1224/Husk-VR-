@@ -70,9 +70,11 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 3. **System provider foundation added:** OpenXR system lookup, system properties, primary stereo view configuration, per-eye view limits, and opaque blend-mode enumeration now consume a validated provider descriptor. Host tests publish a synthetic descriptor only inside the test process. Production still returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a real headset calibration/display provider publishes verified data. Next implement Session lifecycle and frame loop.
 4. Add deterministic conformance tests for invalid handles, invalid state transitions, extension enumeration, and frame ordering.
 5. **Tracking provider source added (device validation pending):** add the ARKit world-tracking adapter behind a C ABI, then validate camera permission, pose continuity, coordinate convention, tracking-loss behavior, and latency on the target iPhone in the headset mount.
-6. Implement headset calibration (camera-to-eye-center transform, IPD, lens distortion, per-eye FOV/projection) and a Metal stereo compositor; expose an HMD System only after the complete presentation/tracking path is validated.
-7. Integrate Android loader discovery and environment conventions expected by the target application package.
-8. Add Quest extension compatibility one extension at a time, based on actual game requirements.
+6. **OpenXR System dispatch foundation added:** a verified `SystemDescriptor` gate now backs `xrGetSystem`, `xrGetSystemProperties`, primary-stereo view configuration, two eye-view dimensions, and opaque blend-mode enumeration. Host tests use an explicitly synthetic descriptor; production iOS remains unavailable until calibrated headset and tracking capabilities are actually published.
+7. Implement headset calibration (camera-to-eye-center transform, IPD, lens distortion, per-eye FOV/projection) and a Metal stereo compositor; expose an HMD System only after the complete presentation/tracking path is validated.
+8. Implement session lifecycle, spaces, frame timing, view location, and swapchain lifecycle.
+9. Integrate Android loader discovery and environment conventions expected by the target application package.
+10. Add Quest extension compatibility one extension at a time, based on actual game requirements.
 
 ## Acceptance gates
 
