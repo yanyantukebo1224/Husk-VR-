@@ -6,7 +6,9 @@ Current status:
 - C ABI types and a platform-neutral runtime lifecycle scaffold are being introduced.
 - Khronos OpenXR 1.1.65 headers are vendored and pinned.
 - The runtime exports the Khronos loader negotiation entry point and supplies a minimal command dispatch for extension/layer enumeration, instance creation/destruction, instance properties, and event polling.
-- The current runtime exposes no extensions or API layers. `xrGetSystem` is implemented but returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a physical HMD/system provider is connected; graphics, tracking, sessions, spaces, swapchains, and game launch remain unimplemented.
+- The dispatch includes `xrGetInstanceProcAddr` for valid instances and distinguishes unsupported form factors from a temporarily unavailable HMD.
+- The current runtime exposes no extensions or API layers. `xrGetSystem` returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a verified physical HMD/system provider is connected; graphics, tracking, sessions, spaces, swapchains, and game launch remain unimplemented.
+- The host ABI/instance smoke tests pass in GitHub Actions; no Xcode or physical-device test has been completed.
 - No ARKit tracking, hand tracking, stereo compositor, Vulkan translation, Android guest-runtime bridge, or Quest game launch is implemented here yet.
 - The ordinary Husk UI and launch path remain unchanged.
 
