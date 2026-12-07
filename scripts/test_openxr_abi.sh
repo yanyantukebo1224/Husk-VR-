@@ -19,4 +19,15 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   -o "$TMP/openxr_abi_smoke"
 
 "$TMP/openxr_abi_smoke"
-echo "OpenXR negotiation, session, reference-space, and stereo-view smoke tests passed."
+
+"$CXX" -std=c++17 -Wall -Wextra -Werror -pthread \
+  -I"$ROOT/src/app/Husk/HuskVR" \
+  -c "$ROOT/src/app/Husk/HuskVR/HuskVRTrackingAdapter.cpp" \
+  -o "$TMP/tracking_adapter.o"
+
+"$CXX" -std=c++17 -Wall -Wextra -Werror -pthread \
+  -I"$ROOT/src/app/Husk/HuskVR" \
+  -c "$ROOT/src/app/Husk/HuskVR/HuskVRARKitRuntimeBridge.cpp" \
+  -o "$TMP/arkit_runtime_bridge.o"
+
+echo "OpenXR negotiation, session, reference-space, stereo-view, and tracking bridge compile tests passed."
