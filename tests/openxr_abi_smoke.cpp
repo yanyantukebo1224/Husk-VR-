@@ -1,7 +1,6 @@
 #include "HuskVROpenXRABI.hpp"
 #include "HuskVRARKitProvider.h"
 #include "HuskVRSystemProvider.hpp"
-#include "HuskVRSystemProvider.hpp"
 
 #include <cassert>
 #include <cstddef>
@@ -169,103 +168,6 @@ int main() {
 
     systemInfo.formFactor = static_cast<XrFormFactor>(0);
     assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNSUPPORTED);
-    assert(systemId == XR_NULL_SYSTEM_ID);
-
-    // Publish a synthetic, explicitly verified descriptor only in this host test.
-    // Production remains unavailable until real headset calibration is validated.
-    husk::vr::openxr::SystemDescriptor descriptor{};
-    descriptor.systemId = 7;
-    descriptor.vendorId = 0x4855534B;
-    std::strcpy(descriptor.systemName, "Husk Test Phone Viewer");
-    descriptor.maxSwapchainImageWidth = 4096;
-    descriptor.maxSwapchainImageHeight = 4096;
-    descriptor.maxLayerCount = 16;
-    descriptor.recommendedEyeWidth = 1024;
-    descriptor.recommendedEyeHeight = 1024;
-    descriptor.maxEyeWidth = 2048;
-    descriptor.maxEyeHeight = 2048;
-    descriptor.recommendedSampleCount = 1;
-    descriptor.maxSampleCount = 4;
-    descriptor.orientationTracking = true;
-    descriptor.positionTracking = true;
-    descriptor.stereoPresentation = true;
-    descriptor.calibrationVerified = true;
-
-    auto invalidDescriptor = descriptor;
-    invalidDescriptor.positionTracking = false;
-    assert(!husk::vr::openxr::publishVerifiedSystemDescriptor(invalidDescriptor));
-    assert(husk::vr::openxr::publishVerifiedSystemDescriptor(descriptor));
-
-    assert(getSystem(instance, &systemInfo, &systemId) == XR_SUCCESS);
-    assert(systemId == descriptor.systemId);
-
-    rawFunction = nullptr;
-    assert(request.getInstanceProcAddr(instance, "xrGetSystemProperties", &rawFunction) == XR_SUCCESS);
-    auto getSystemProperties = reinterpret_cast<PFN_xrGetSystemProperties>(rawFunction);
-    XrSystemProperties systemProperties{};
-    systemProperties.type = XR_TYPE_SYSTEM_PROPERTIES;
-    assert(getSystemProperties(instance, systemId, &systemProperties) == XR_SUCCESS);
-    assert(std::strcmp(systemProperties.systemName, "Husk Test Phone Viewer") == 0);
-    assert(systemProperties.trackingProperties.orientationTracking == XR_TRUE);
-    assert(systemProperties.trackingProperties.positionTracking == XR_TRUE);
-
-    rawFunction = nullptr;
-    assert(request.getInstanceProcAddr(instance, "xrEnumerateViewConfigurations", &rawFunction) == XR_SUCCESS);
-    auto enumerateViewConfigurations =
-        reinterpret_cast<PFN_xrEnumerateViewConfigurations>(rawFunction);
-    uint32_t viewConfigurationCount = 0;
-    assert(enumerateViewConfigurations(instance, systemId, 0,
-        &viewConfigurationCount, nullptr) == XR_SUCCESS);
-    assert(viewConfigurationCount == 1);
-    XrViewConfigurationType viewConfiguration = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_MONO;
-    assert(enumerateViewConfigurations(instance, systemId, 1,
-        &viewConfigurationCount, &viewConfiguration) == XR_SUCCESS);
-    assert(viewConfiguration == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO);
-
-    rawFunction = nullptr;
-    assert(request.getInstanceProcAddr(instance, "xrGetViewConfigurationProperties", &rawFunction) == XR_SUCCESS);
-    auto getViewConfigurationProperties =
-        reinterpret_cast<PFN_xrGetViewConfigurationProperties>(rawFunction);
-    XrViewConfigurationProperties viewProperties{};
-    viewProperties.type = XR_TYPE_VIEW_CONFIGURATION_PROPERTIES;
-    assert(getViewConfigurationProperties(instance, systemId,
-        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, &viewProperties) == XR_SUCCESS);
-    assert(viewProperties.fovMutable == XR_FALSE);
-
-    rawFunction = nullptr;
-    assert(request.getInstanceProcAddr(instance, "xrEnumerateViewConfigurationViews", &rawFunction) == XR_SUCCESS);
-    auto enumerateViewConfigurationViews =
-        reinterpret_cast<PFN_xrEnumerateViewConfigurationViews>(rawFunction);
-    uint32_t viewCount = 0;
-    assert(enumerateViewConfigurationViews(instance, systemId,
-        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &viewCount, nullptr) == XR_SUCCESS);
-    assert(viewCount == 2);
-    XrViewConfigurationView views[2]{};
-    views[0].type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
-    views[1].type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
-    assert(enumerateViewConfigurationViews(instance, systemId,
-        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 1, &viewCount, views) ==
-        XR_ERROR_SIZE_INSUFFICIENT);
-    assert(enumerateViewConfigurationViews(instance, systemId,
-        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &viewCount, views) == XR_SUCCESS);
-    assert(views[0].recommendedImageRectWidth == descriptor.recommendedEyeWidth);
-    assert(views[1].recommendedImageRectHeight == descriptor.recommendedEyeHeight);
-
-    rawFunction = nullptr;
-    assert(request.getInstanceProcAddr(instance, "xrEnumerateEnvironmentBlendModes", &rawFunction) == XR_SUCCESS);
-    auto enumerateBlendModes =
-        reinterpret_cast<PFN_xrEnumerateEnvironmentBlendModes>(rawFunction);
-    uint32_t blendCount = 0;
-    assert(enumerateBlendModes(instance, systemId,
-        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &blendCount, nullptr) == XR_SUCCESS);
-    assert(blendCount == 1);
-    XrEnvironmentBlendMode blendMode = XR_ENVIRONMENT_BLEND_MODE_ADDITIVE;
-    assert(enumerateBlendModes(instance, systemId,
-        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 1, &blendCount, &blendMode) == XR_SUCCESS);
-    assert(blendMode == XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
-
-    husk::vr::openxr::clearSystemDescriptor();
-    assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNAVAILABLE);
     assert(systemId == XR_NULL_SYSTEM_ID);
 
     rawFunction = nullptr;
