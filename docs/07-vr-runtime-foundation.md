@@ -1,0 +1,87 @@
+# Husk VR runtime foundation
+
+Status: **architecture and first native boundary scaffold**. This document deliberately distinguishes code that exists from runtime behavior that has not been implemented or tested.
+
+Target: an iOS-hosted runtime for Android ARM64 VR applications, with a long-term device acceptance target of 6DoF head tracking, tracked hands/finger joints, stereo rendering, and real game execution. A successful compile or a synthetic frame is not device-complete VR.
+
+## Non-negotiable constraints
+
+1. Preserve the existing non-VR Husk launch path while the VR path is developed on `vr/runtime-foundation`.
+2. Do not present a feature as supported until it has passed a physical-device test on the declared iPhone/iOS combination.
+3. OpenXR is the application-facing API. Meta VrApi is a legacy Quest-native API, not a portable iOS runtime and not a substitute for OpenXR.
+4. Quest-specific OpenXR extensions may be exposed only when their semantics can be implemented honestly. Unsupported extension requests must fail cleanly.
+5. A runtime is not an Android system. APK execution additionally needs Android app lifecycle, JNI/Java framework, Android NDK ABI, graphics, audio, input, storage, and Quest service compatibility.
+6. Do not bypass platform security, entitlement checks, DRM, account checks, or game ownership controls. The runtime targets user-provided, legitimately obtained software and documented compatibility interfaces.
+
+## Runtime topology
+
+```
+Android ARM64 VR application
+  ├─ OpenXR loader ABI / runtime negotiation
+  ├─ Android NativeActivity / GameActivity + JNI
+  ├─ Android framework and NDK compatibility
+  └─ Quest vendor extensions (selective compatibility)
+            │
+            ▼
+Husk Android application compatibility layer
+            │
+            ▼
+Husk XR runtime (native C/C++)
+  ├─ OpenXR runtime interface and dispatch
+  ├─ Instance / System / Session / Space / Action state
+  ├─ frame timing, wait/begin/end frame
+  ├─ swapchain and stereo view configuration
+  ├─ tracking provider abstraction
+  └─ extension registry and capability reporting
+            │
+       ┌────┴─────────────┐
+       ▼                  ▼
+iOS tracking host      Graphics host
+ARKit / CoreMotion     Metal compositor
+camera hand tracking   image/swapchain bridge
+       └────┬─────────────┘
+            ▼
+       UIKit / iOS host
+```
+
+The OpenXR loader and runtime are separate components. The loader locates and negotiates with a runtime; it is not itself the runtime. The initial implementation must choose and pin a known Khronos OpenXR-SDK revision, inspect its loader runtime-interface ABI, and build only the required loader/runtime pieces for iOS. Do not assume the upstream loader has a supported iOS target without verifying its platform source and build configuration.
+
+## Important platform reality
+
+An ordinary iPhone is not a head-mounted display. ARKit can provide device pose tracking, but it does not automatically provide a calibrated binocular headset display, low-persistence scanout, headset-grade late latching, or tracked Touch controllers. iPhone camera hand tracking is a separate computer-vision subsystem and is not equivalent to Quest's native hand tracking. A 6DoF VR experience therefore needs a compatible optical/display arrangement and validated tracking inputs; software alone cannot create missing sensors or display optics.
+
+Metal is the native iOS graphics API. Vulkan is not a native iOS API. If an Android game requires Vulkan, investigate a translation layer such as MoltenVK where technically and legally suitable, but validate the exact Vulkan feature/extension set and performance. Do not claim full Vulkan or Quest GPU parity.
+
+## First implementation boundaries
+
+- `HuskVRTypes.h`: stable C ABI types shared by Swift/Objective-C++ and C++.
+- `HuskVRRuntime.hpp/.cpp`: platform-neutral lifecycle state model and capability reporting. This is not yet an OpenXR runtime implementation.
+- `HuskVRHost.h`: host callbacks for monotonic time, tracking snapshots, and graphics integration; no UIKit/ARKit types cross the C ABI.
+- `HuskVR/README.md`: integration and test gates.
+
+The first native milestone is deliberately narrow: compile the host/runtime boundary into the existing iOS target without changing the default Husk UI or launch behavior. Next milestones implement the OpenXR runtime ABI, tracking providers, and graphics path independently, with tests at each boundary.
+
+## OpenXR implementation sequence
+
+1. Pin Khronos OpenXR-SDK and SDK-Source revisions; record license notices and hashes.
+2. Implement loader/runtime negotiation using the exact runtime interface version and ABI from that pinned source.
+3. Implement the minimum core object lifecycle: instance, system, session, spaces, swapchains, frame loop, views, and actions.
+4. Add deterministic conformance tests for invalid handles, invalid state transitions, extension enumeration, and frame ordering.
+5. Add iOS tracking provider and stereo compositor; expose only verified capabilities.
+6. Integrate Android loader discovery and environment conventions expected by the target application package.
+7. Add Quest extension compatibility one extension at a time, based on actual game requirements.
+
+## Acceptance gates
+
+| Gate | Required evidence |
+|---|---|
+| A. Native boundary | Xcode build for arm64 iOS simulator/device; no regression to standard Husk launch |
+| B. Runtime negotiation | Real OpenXR test app loads the runtime and creates/destroys an instance |
+| C. Session | Session state transitions and frame loop pass tests |
+| D. Stereo | Both eye swapchains render and present on the physical target setup |
+| E. 6DoF | Physical-device pose trace has stable position and orientation with documented coordinate spaces |
+| F. Hands | All required hand joints update from real sensor input; confidence/loss behavior tested |
+| G. Android integration | Android ARM64 test APK loads OpenXR and launches through Husk's Android compatibility layer |
+| H. Game compatibility | Named, legally obtained Quest title reaches interactive gameplay on the physical setup |
+
+No gate is complete by documentation or compilation alone. Record device model, OS build, runtime revision, test application, logs, and known limitations for every pass.
