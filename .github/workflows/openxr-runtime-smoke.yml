@@ -1,0 +1,19 @@
+name: OpenXR Runtime Smoke
+
+on:
+  push:
+    branches:
+      - vr/runtime-foundation
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  host-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Run OpenXR ABI and instance tests
+        run: sh scripts/test_openxr_abi.sh
