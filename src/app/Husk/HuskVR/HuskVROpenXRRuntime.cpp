@@ -306,11 +306,11 @@ XrResult XRAPI_CALL huskLocateViews(
     husk::vr::openxr::SystemDescriptor descriptor{};
     if (!husk::vr::openxr::copySystemDescriptor(descriptor))
         return XR_ERROR_FORM_FACTOR_UNAVAILABLE;
-    husk::vr::HuskVRPose trackingPose{};
+    HuskVRPose trackingPose{};
     if (!husk::vr::openxr::copyTrackingSnapshotAt(locateInfo->displayTime, trackingPose))
         return XR_ERROR_TIME_INVALID;
 
-    husk::vr::HuskVRView stereoViews[2]{};
+    HuskVRView stereoViews[2]{};
     if (!husk::vr::openxr::buildCalibratedStereoViews(
             trackingPose, descriptor.headsetCalibration, stereoViews))
         return XR_ERROR_POSE_INVALID;
