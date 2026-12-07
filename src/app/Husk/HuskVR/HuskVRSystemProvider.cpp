@@ -24,6 +24,9 @@ bool descriptorIsValid(const SystemDescriptor& d) noexcept {
         d.maxSampleCount < d.recommendedSampleCount) return false;
     if (d.recommendedEyeWidth > d.maxSwapchainImageWidth ||
         d.recommendedEyeHeight > d.maxSwapchainImageHeight) return false;
+    if (!validateHeadsetCalibration(d.headsetCalibration) ||
+        d.headsetCalibration.eyeWidth != d.recommendedEyeWidth ||
+        d.headsetCalibration.eyeHeight != d.recommendedEyeHeight) return false;
     return true;
 }
 } // namespace
