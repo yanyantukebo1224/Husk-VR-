@@ -312,6 +312,24 @@ int main() {
                      locatedViews[0].pose.position.x - 0.064f) < 1.0e-4f);
     assert(std::fabs(locatedViews[0].pose.position.z - 3.10f) < 1.0e-4f);
     assert(std::fabs(locatedViews[0].fov.angleLeft + 0.75f) < 1.0e-5f);
+    HuskVRPose ignoredStalePose{};
+    assert(!husk::vr::openxr::copyTrackingSnapshotAt(
+        frameState.predictedDisplayTime + 200000000, ignoredStalePose));
+
+    locateInfo.space = offsetLocal;
+    assert(locateViews(session, &locateInfo, &locatedState, 2, &locatedCount,
+                       locatedViews) == XR_SUCCESS);
+    assert(std::fabs(locatedViews[0].pose.position.x + 0.032f) < 1.0e-4f);
+    assert(std::fabs(locatedViews[1].pose.position.x - 0.032f) < 1.0e-4f);
+
+    referenceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    XrSpace viewSpace = XR_NULL_HANDLE;
+    assert(createReferenceSpace(session, &referenceCreateInfo, &viewSpace) == XR_SUCCESS);
+    locateInfo.space = viewSpace;
+    assert(locateViews(session, &locateInfo, &locatedState, 2, &locatedCount,
+                       locatedViews) == XR_SUCCESS);
+    assert(std::fabs(locatedViews[0].pose.position.x + 0.032f) < 1.0e-4f);
+    assert(std::fabs(locatedViews[1].pose.position.x - 0.032f) < 1.0e-4f);
 
     assert(endFrame(session, &frameEndInfo) == XR_SUCCESS);
     assert(endFrame(session, &frameEndInfo) == XR_ERROR_CALL_ORDER_INVALID);
@@ -371,6 +389,7 @@ int main() {
     assert(request.getInstanceProcAddr(instance, "xrDestroySession", &rawFunction) == XR_SUCCESS);
     auto destroySession = reinterpret_cast<PFN_xrDestroySession>(rawFunction);
     assert(destroySession(session) == XR_ERROR_CALL_ORDER_INVALID);
+    assert(destroySpace(viewSpace) == XR_SUCCESS);
     assert(destroySpace(offsetLocal) == XR_SUCCESS);
     assert(destroySpace(localOrigin) == XR_SUCCESS);
     assert(destroySpace(localOrigin) == XR_ERROR_HANDLE_INVALID);
