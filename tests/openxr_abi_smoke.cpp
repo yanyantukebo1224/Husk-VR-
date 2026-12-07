@@ -1,6 +1,7 @@
 #include "HuskVROpenXRABI.hpp"
 #include "HuskVRARKitProvider.h"
 #include "HuskVRSystemProvider.hpp"
+#include "HuskVRSystemProvider.hpp"
 
 #include <cassert>
 #include <cstddef>
@@ -99,6 +100,72 @@ int main() {
     XrSystemId systemId = 0;
     assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNAVAILABLE);
     assert(systemId == XR_NULL_SYSTEM_ID);
+
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    descriptor.systemId = 7;
+    descriptor.vendorId = 0x4855534B;
+    std::strncpy(descriptor.systemName, "Husk Phone Viewer (test descriptor)",
+                 sizeof(descriptor.systemName) - 1);
+    descriptor.maxSwapchainImageWidth = 2400;
+    descriptor.maxSwapchainImageHeight = 1200;
+    descriptor.maxLayerCount = 16;
+    descriptor.recommendedEyeWidth = 1200;
+    descriptor.recommendedEyeHeight = 1200;
+    descriptor.maxEyeWidth = 1200;
+    descriptor.maxEyeHeight = 1200;
+    descriptor.recommendedSampleCount = 1;
+    descriptor.maxSampleCount = 1;
+    descriptor.orientationTracking = true;
+    descriptor.positionTracking = true;
+    descriptor.stereoPresentation = true;
+    descriptor.calibrationVerified = true;
+    assert(husk::vr::openxr::publishVerifiedSystemDescriptor(descriptor));
+
+    assert(getSystem(instance, &systemInfo, &systemId) == XR_SUCCESS);
+    assert(systemId == descriptor.systemId);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrGetSystemProperties", &rawFunction) == XR_SUCCESS);
+    auto getSystemProperties = reinterpret_cast<PFN_xrGetSystemProperties>(rawFunction);
+    XrSystemProperties systemProperties{};
+    systemProperties.type = XR_TYPE_SYSTEM_PROPERTIES;
+    assert(getSystemProperties(instance, systemId, &systemProperties) == XR_SUCCESS);
+    assert(systemProperties.vendorId == descriptor.vendorId);
+    assert(std::strcmp(systemProperties.systemName, descriptor.systemName) == 0);
+    assert(systemProperties.trackingProperties.orientationTracking == XR_TRUE);
+    assert(systemProperties.trackingProperties.positionTracking == XR_TRUE);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEnumerateViewConfigurations", &rawFunction) == XR_SUCCESS);
+    auto enumerateViews = reinterpret_cast<PFN_xrEnumerateViewConfigurations>(rawFunction);
+    uint32_t viewConfigCount = 0;
+    assert(enumerateViews(instance, systemId, 0, &viewConfigCount, nullptr) == XR_SUCCESS);
+    assert(viewConfigCount == 1);
+    XrViewConfigurationType viewConfig{};
+    assert(enumerateViews(instance, systemId, 1, &viewConfigCount, &viewConfig) == XR_SUCCESS);
+    assert(viewConfig == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEnumerateViewConfigurationViews", &rawFunction) == XR_SUCCESS);
+    auto enumerateViewRects = reinterpret_cast<PFN_xrEnumerateViewConfigurationViews>(rawFunction);
+    XrViewConfigurationView eyeViews[2]{};
+    eyeViews[0].type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
+    eyeViews[1].type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
+    uint32_t eyeCount = 0;
+    assert(enumerateViewRects(instance, systemId, viewConfig, 1, &eyeCount, eyeViews) ==
+           XR_ERROR_SIZE_INSUFFICIENT);
+    assert(eyeCount == 2);
+    assert(enumerateViewRects(instance, systemId, viewConfig, 2, &eyeCount, eyeViews) == XR_SUCCESS);
+    assert(eyeViews[0].recommendedImageRectWidth == descriptor.recommendedEyeWidth);
+    assert(eyeViews[1].recommendedImageRectHeight == descriptor.recommendedEyeHeight);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEnumerateEnvironmentBlendModes", &rawFunction) == XR_SUCCESS);
+    auto enumerateBlendModes = reinterpret_cast<PFN_xrEnumerateEnvironmentBlendModes>(rawFunction);
+    XrEnvironmentBlendMode blendMode{};
+    uint32_t blendCount = 0;
+    assert(enumerateBlendModes(instance, systemId, viewConfig, 1, &blendCount, &blendMode) == XR_SUCCESS);
+    assert(blendCount == 1 && blendMode == XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
 
     systemInfo.formFactor = static_cast<XrFormFactor>(0);
     assert(getSystem(instance, &systemInfo, &systemId) == XR_ERROR_FORM_FACTOR_UNSUPPORTED);
@@ -229,6 +296,7 @@ int main() {
            XR_SUCCESS);
     auto destroyInstance = reinterpret_cast<PFN_xrDestroyInstance>(rawFunction);
     assert(destroyInstance(instance) == XR_SUCCESS);
+    husk::vr::openxr::clearSystemDescriptor();
     assert(request.getInstanceProcAddr(instance, "xrDestroyInstance", &rawFunction) ==
            XR_ERROR_HANDLE_INVALID);
 
