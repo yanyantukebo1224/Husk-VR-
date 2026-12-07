@@ -1,7 +1,20 @@
 #include "HuskVROpenXRABI.hpp"
+#include "HuskVRARKitProvider.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstring>
+
+static_assert(offsetof(HuskVRARKitPose, orientation_xyzw) == 0,
+              "ARKit pose orientation ABI offset changed");
+static_assert(offsetof(HuskVRARKitPose, position_xyz) == 16,
+              "ARKit pose position ABI offset changed");
+static_assert(offsetof(HuskVRARKitPose, timestamp_ns) == 32,
+              "ARKit pose timestamp ABI offset changed");
+static_assert(offsetof(HuskVRARKitPose, tracking_state) == 40,
+              "ARKit pose tracking-state ABI offset changed");
+static_assert(sizeof(HuskVRARKitPose) == 56,
+              "ARKit pose ABI size changed");
 
 static XrNegotiateLoaderInfo validLoaderInfo() {
     XrNegotiateLoaderInfo info{};
