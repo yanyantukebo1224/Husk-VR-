@@ -11,6 +11,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   -I"$ROOT/src/app/Husk/HuskVR" \
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRABI.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRRuntime.cpp" \
+  "$ROOT/tests/husk_vr_metal_bridge_stub.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRSystemProvider.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRHeadsetCalibration.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRTrackingSnapshot.cpp" \
@@ -30,4 +31,4 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   -c "$ROOT/src/app/Husk/HuskVR/HuskVRARKitRuntimeBridge.cpp" \
   -o "$TMP/arkit_runtime_bridge.o"
 
-echo "OpenXR negotiation, session, reference-space, stereo-view, and tracking bridge compile tests passed."
+echo "OpenXR Metal binding, swapchain, stereo compositor routing, reference-space, stereo-view, and tracking bridge smoke tests passed."

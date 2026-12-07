@@ -3,6 +3,9 @@
 #include "HuskVRSystemProvider.hpp"
 #include "HuskVRSessionFrameLoop.hpp"
 #include "HuskVRTrackingSnapshot.hpp"
+#include "HuskVRMetalBridge.h"
+#define XR_USE_GRAPHICS_API_METAL 1
+#include "OpenXR/openxr_platform.h"
 
 #include <algorithm>
 #include <chrono>
@@ -14,13 +17,27 @@
 #include <new>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
-struct XrInstance_T { uint64_t magic; };
+struct XrInstance_T { uint64_t magic; bool metalExtensionEnabled; bool metalRequirementsQueried; };
 struct XrSession_T {
     XrInstance instance;
     husk::vr::openxr::SessionFrameLoop frameLoop;
     XrSessionState state;
     husk::vr::openxr::FrameTiming lastFrame{};
+    void *metalQueue = nullptr;
+};
+struct XrSwapchain_T {
+    XrSession session = XR_NULL_HANDLE;
+    uint32_t width = 0, height = 0, arraySize = 0;
+    int64_t format = 0;
+    std::vector<void *> images;
+    std::vector<uint8_t> imageStates;
+    std::deque<uint32_t> acquiredImageQueue;
+    std::deque<uint32_t> waitedImageQueue;
+    uint32_t nextImage = 0;
+    uint32_t lastReleasedImage = 0;
+    bool hasReleasedImage = false;
 };
 struct XrSpace_T {
     XrSession session;
@@ -38,6 +55,7 @@ std::unordered_set<XrInstance> gInstances;
 std::mutex gSessionMutex;
 std::unordered_set<XrSession> gSessions;
 std::unordered_set<XrSpace> gSpaces;
+std::unordered_set<XrSwapchain> gSwapchains;
 std::unordered_map<XrInstance, std::deque<XrEventDataSessionStateChanged>> gSessionEvents;
 
 int64_t monotonicNowNs() noexcept {
@@ -49,6 +67,12 @@ bool isKnownSpace(XrSpace space) noexcept {
     if (space == XR_NULL_HANDLE) return false;
     std::lock_guard<std::mutex> lock(gSessionMutex);
     return gSpaces.find(space) != gSpaces.end();
+}
+
+bool isKnownSwapchain(XrSwapchain swapchain) noexcept {
+    if (swapchain == XR_NULL_HANDLE) return false;
+    std::lock_guard<std::mutex> lock(gSessionMutex);
+    return gSwapchains.find(swapchain) != gSwapchains.end();
 }
 
 bool isKnownSession(XrSession session) noexcept {
@@ -104,7 +128,13 @@ XrResult XRAPI_CALL huskEnumerateInstanceExtensionProperties(
     if (count == nullptr) return XR_ERROR_VALIDATION_FAILURE;
     if (capacity != 0 && properties == nullptr) return XR_ERROR_VALIDATION_FAILURE;
     if (layerName != nullptr) return XR_ERROR_API_LAYER_NOT_PRESENT;
-    *count = 0;
+    *count = 1;
+    if (capacity == 0) return XR_SUCCESS;
+    if (properties[0].type != XR_TYPE_EXTENSION_PROPERTIES || properties[0].next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    properties[0].specVersion = XR_KHR_metal_enable_SPEC_VERSION;
+    std::snprintf(properties[0].extensionName, sizeof(properties[0].extensionName), "%s",
+                  XR_KHR_METAL_ENABLE_EXTENSION_NAME);
     return XR_SUCCESS;
 }
 
@@ -125,17 +155,23 @@ XrResult XRAPI_CALL huskCreateInstance(
         }
         return XR_ERROR_API_LAYER_NOT_PRESENT;
     }
+    bool metalExtensionEnabled = false;
     if (createInfo->enabledExtensionCount != 0) {
-        if (createInfo->enabledExtensionNames == nullptr) {
+        if (createInfo->enabledExtensionNames == nullptr || createInfo->enabledExtensionCount > 1)
             return XR_ERROR_VALIDATION_FAILURE;
+        for (uint32_t i = 0; i < createInfo->enabledExtensionCount; ++i) {
+            const char *name = createInfo->enabledExtensionNames[i];
+            if (name == nullptr || std::strcmp(name, XR_KHR_METAL_ENABLE_EXTENSION_NAME) != 0)
+                return XR_ERROR_EXTENSION_NOT_PRESENT;
+            if (metalExtensionEnabled) return XR_ERROR_NAME_DUPLICATED;
+            metalExtensionEnabled = true;
         }
-        return XR_ERROR_EXTENSION_NOT_PRESENT;
     }
     if (!applicationApiVersionSupported(createInfo->applicationInfo.apiVersion)) {
         return XR_ERROR_API_VERSION_UNSUPPORTED;
     }
 
-    XrInstance handle = new (std::nothrow) XrInstance_T{kInstanceMagic};
+    XrInstance handle = new (std::nothrow) XrInstance_T{kInstanceMagic, metalExtensionEnabled, false};
     if (handle == nullptr) return XR_ERROR_OUT_OF_MEMORY;
 
     try {
@@ -515,17 +551,40 @@ XrResult XRAPI_CALL huskCreateSession(
     XrInstance instance, const XrSessionCreateInfo* info, XrSession* output) {
     if (!isKnownInstance(instance)) return XR_ERROR_HANDLE_INVALID;
     if (info == nullptr || output == nullptr ||
-        info->type != XR_TYPE_SESSION_CREATE_INFO || info->next != nullptr)
+        info->type != XR_TYPE_SESSION_CREATE_INFO)
         return XR_ERROR_VALIDATION_FAILURE;
     *output = XR_NULL_HANDLE;
     husk::vr::openxr::SystemDescriptor descriptor{};
     if (!husk::vr::openxr::copySystemDescriptor(descriptor) ||
         info->systemId != descriptor.systemId) return XR_ERROR_SYSTEM_INVALID;
+    const XrGraphicsBindingMetalKHR *metalBinding = nullptr;
+    const XrBaseInStructure *chain = reinterpret_cast<const XrBaseInStructure *>(info->next);
+    while (chain != nullptr) {
+        if (chain->type != XR_TYPE_GRAPHICS_BINDING_METAL_KHR || metalBinding != nullptr)
+            return XR_ERROR_VALIDATION_FAILURE;
+        metalBinding = reinterpret_cast<const XrGraphicsBindingMetalKHR *>(chain);
+        chain = reinterpret_cast<const XrBaseInStructure *>(chain->next);
+    }
+    void *retainedQueue = nullptr;
+    if (metalBinding != nullptr) {
+        if (!instance->metalExtensionEnabled) return XR_ERROR_EXTENSION_NOT_PRESENT;
+        if (!instance->metalRequirementsQueried) return XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING;
+        if (metalBinding->next != nullptr ||
+            !husk_vr_metal_validate_command_queue(metalBinding->commandQueue))
+            return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+        retainedQueue = husk_vr_metal_retain_command_queue(metalBinding->commandQueue);
+        if (retainedQueue == nullptr) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    }
     XrSession session = new (std::nothrow) XrSession_T{
-        instance, husk::vr::openxr::SessionFrameLoop{}, XR_SESSION_STATE_READY, {}};
-    if (session == nullptr) return XR_ERROR_OUT_OF_MEMORY;
+        instance, husk::vr::openxr::SessionFrameLoop{}, XR_SESSION_STATE_READY, {}, retainedQueue};
+    if (session == nullptr) {
+        if (retainedQueue) husk_vr_metal_release_object(retainedQueue);
+        return XR_ERROR_OUT_OF_MEMORY;
+    }
     if (!session->frameLoop.create(info->systemId)) {
-        delete session; return XR_ERROR_RUNTIME_FAILURE;
+        if (session->metalQueue) husk_vr_metal_release_object(session->metalQueue);
+        delete session;
+        return XR_ERROR_RUNTIME_FAILURE;
     }
     try {
         std::lock_guard<std::mutex> lock(gSessionMutex);
@@ -550,10 +609,18 @@ XrResult XRAPI_CALL huskDestroySession(XrSession session) {
         session->state == XR_SESSION_STATE_FOCUSED ||
         session->frameLoop.framePhase() != husk::vr::openxr::FramePhase::Idle)
         return XR_ERROR_CALL_ORDER_INVALID;
+    if (session->metalQueue) {
+        const int32_t queueIdle = husk_vr_metal_wait_queue_idle(
+            session->metalQueue, XR_INFINITE_DURATION);
+        if (queueIdle <= 0) return XR_ERROR_RUNTIME_FAILURE;
+    }
     {
         std::lock_guard<std::mutex> lock(gSessionMutex);
         for (XrSpace space : gSpaces) {
             if (space->session == session) return XR_ERROR_CALL_ORDER_INVALID;
+        }
+        for (XrSwapchain swapchain : gSwapchains) {
+            if (swapchain->session == session) return XR_ERROR_CALL_ORDER_INVALID;
         }
         gSessions.erase(session);
         auto& events = gSessionEvents[session->instance];
@@ -562,6 +629,7 @@ XrResult XRAPI_CALL huskDestroySession(XrSession session) {
             events.end());
     }
     session->frameLoop.destroy();
+    if (session->metalQueue) husk_vr_metal_release_object(session->metalQueue);
     delete session;
     return XR_SUCCESS;
 }
@@ -611,8 +679,8 @@ XrResult XRAPI_CALL huskWaitFrame(
     session->lastFrame = timing;
     state->predictedDisplayTime = timing.predictedDisplayTimeNs;
     state->predictedDisplayPeriod = timing.predictedDisplayPeriodNs;
-    /* No verified compositor is connected yet: timing is available, rendering is not. */
-    state->shouldRender = XR_FALSE;
+    state->shouldRender = (session->metalQueue != nullptr &&
+        husk_vr_metal_is_display_attached()) ? XR_TRUE : XR_FALSE;
     return XR_SUCCESS;
 }
 
@@ -633,13 +701,415 @@ XrResult XRAPI_CALL huskEndFrame(
         return XR_ERROR_VALIDATION_FAILURE;
     if (session->state != XR_SESSION_STATE_SYNCHRONIZED)
         return XR_ERROR_SESSION_NOT_RUNNING;
+    if (session->frameLoop.framePhase() != husk::vr::openxr::FramePhase::Begun)
+        return XR_ERROR_CALL_ORDER_INVALID;
     if (info->environmentBlendMode != XR_ENVIRONMENT_BLEND_MODE_OPAQUE)
         return XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED;
-    if (info->layerCount != 0 || info->layers != nullptr)
-        return XR_ERROR_LAYER_INVALID;
     if (info->displayTime != session->lastFrame.predictedDisplayTimeNs)
         return XR_ERROR_TIME_INVALID;
+    if ((info->layerCount == 0 && info->layers != nullptr) ||
+        (info->layerCount != 0 && info->layers == nullptr) || info->layerCount > 1)
+        return XR_ERROR_LAYER_INVALID;
+    if (info->layerCount == 1) {
+        if (session->metalQueue == nullptr || !husk_vr_metal_is_display_attached())
+            return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+        const XrCompositionLayerBaseHeader *base = info->layers[0];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION ||
+            base->next != nullptr) return XR_ERROR_LAYER_INVALID;
+        const auto *projection = reinterpret_cast<const XrCompositionLayerProjection *>(base);
+        if (projection->viewCount != 2 || projection->views == nullptr ||
+            !isKnownSpace(projection->space) || projection->space->session != session)
+            return XR_ERROR_LAYER_INVALID;
+        const auto &leftView = projection->views[0];
+        const auto &rightView = projection->views[1];
+        if (leftView.type != XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW || leftView.next != nullptr ||
+            rightView.type != XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW || rightView.next != nullptr)
+            return XR_ERROR_LAYER_INVALID;
+        const auto validSubImage = [session](const XrCompositionLayerProjectionView &view) {
+            XrSwapchain swapchain = view.subImage.swapchain;
+            if (!isKnownSwapchain(swapchain) || swapchain->session != session ||
+                !swapchain->hasReleasedImage || view.subImage.imageArrayIndex >= swapchain->arraySize)
+                return false;
+            const XrRect2Di &rect = view.subImage.imageRect;
+            return rect.offset.x >= 0 && rect.offset.y >= 0 && rect.extent.width > 0 &&
+                rect.extent.height > 0 && rect.offset.x + rect.extent.width <= static_cast<int32_t>(swapchain->width) &&
+                rect.offset.y + rect.extent.height <= static_cast<int32_t>(swapchain->height);
+        };
+        if (!validSubImage(leftView) || !validSubImage(rightView))
+            return XR_ERROR_SWAPCHAIN_RECT_INVALID;
+        XrSwapchain leftSwapchain = leftView.subImage.swapchain;
+        XrSwapchain rightSwapchain = rightView.subImage.swapchain;
+        if (!husk_vr_metal_present_stereo(session->metalQueue,
+            leftSwapchain->images[leftSwapchain->lastReleasedImage], leftView.subImage.imageArrayIndex,
+            leftView.subImage.imageRect.offset.x, leftView.subImage.imageRect.offset.y,
+            leftView.subImage.imageRect.extent.width, leftView.subImage.imageRect.extent.height,
+            rightSwapchain->images[rightSwapchain->lastReleasedImage], rightView.subImage.imageArrayIndex,
+            rightView.subImage.imageRect.offset.x, rightView.subImage.imageRect.offset.y,
+            rightView.subImage.imageRect.extent.width, rightView.subImage.imageRect.extent.height))
+            return XR_ERROR_RUNTIME_FAILURE;
+    }
     return session->frameLoop.endFrame() ? XR_SUCCESS : XR_ERROR_CALL_ORDER_INVALID;
+}
+
+XrResult XRAPI_CALL huskGetMetalGraphicsRequirementsKHR(
+    XrInstance instance, XrSystemId systemId,
+    XrGraphicsRequirementsMetalKHR *requirements) {
+    if (!isKnownInstance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!instance->metalExtensionEnabled) return XR_ERROR_EXTENSION_NOT_PRESENT;
+    if (requirements == nullptr || requirements->type != XR_TYPE_GRAPHICS_REQUIREMENTS_METAL_KHR ||
+        requirements->next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor) || systemId != descriptor.systemId)
+        return XR_ERROR_SYSTEM_INVALID;
+    void *device = husk_vr_metal_default_device();
+    if (!device) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    requirements->metalDevice = device;
+    instance->metalRequirementsQueried = true;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskEnumerateSwapchainFormats(
+    XrSession session, uint32_t capacity, uint32_t *count, int64_t *formats) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (count == nullptr || (capacity != 0 && formats == nullptr))
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (!session->metalQueue) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    return husk_vr_metal_enumerate_formats(session->metalQueue, capacity, count, formats)
+        ? XR_SUCCESS : XR_ERROR_GRAPHICS_DEVICE_INVALID;
+}
+
+XrResult XRAPI_CALL huskCreateSwapchain(
+    XrSession session, const XrSwapchainCreateInfo *info, XrSwapchain *output) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || output == nullptr || info->type != XR_TYPE_SWAPCHAIN_CREATE_INFO ||
+        info->next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    *output = XR_NULL_HANDLE;
+    if (!session->metalQueue) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    if (info->createFlags != 0 || (info->usageFlags & XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT) == 0 ||
+        info->width == 0 || info->height == 0 || info->sampleCount != 1 ||
+        info->faceCount != 1 || info->arraySize == 0 || info->arraySize > 2 ||
+        info->mipCount != 1) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor) ||
+        info->width > descriptor.maxSwapchainImageWidth ||
+        info->height > descriptor.maxSwapchainImageHeight)
+        return XR_ERROR_SWAPCHAIN_RECT_INVALID;
+    uint32_t formatCount = 0;
+    if (!husk_vr_metal_enumerate_formats(session->metalQueue, 0, &formatCount, nullptr))
+        return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    int64_t supportedFormats[4]{};
+    if (formatCount > 4 ||
+        !husk_vr_metal_enumerate_formats(session->metalQueue, 4, &formatCount, supportedFormats))
+        return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    bool supported = false;
+    for (uint32_t i = 0; i < formatCount; ++i)
+        supported = supported || supportedFormats[i] == info->format;
+    if (!supported) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+
+    void *device = husk_vr_metal_device_from_queue(session->metalQueue);
+    if (!device) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    XrSwapchain swapchain = new (std::nothrow) XrSwapchain_T{};
+    if (!swapchain) return XR_ERROR_OUT_OF_MEMORY;
+    swapchain->session = session;
+    swapchain->width = info->width;
+    swapchain->height = info->height;
+    swapchain->arraySize = info->arraySize;
+    swapchain->format = info->format;
+    try {
+        constexpr uint32_t kImageCount = 3;
+        swapchain->images.reserve(kImageCount);
+        swapchain->imageStates.assign(kImageCount, 0);
+        const uint64_t textureUsage = info->usageFlags | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        for (uint32_t i = 0; i < kImageCount; ++i) {
+            void *texture = husk_vr_metal_create_texture(device, info->width, info->height,
+                info->arraySize, info->mipCount, info->format, textureUsage);
+            if (!texture) {
+                for (void *created : swapchain->images) husk_vr_metal_release_object(created);
+                delete swapchain;
+                return XR_ERROR_RUNTIME_FAILURE;
+            }
+            swapchain->images.push_back(texture);
+        }
+        {
+            std::lock_guard<std::mutex> lock(gSessionMutex);
+            gSwapchains.insert(swapchain);
+        }
+    } catch (...) {
+        for (void *created : swapchain->images) husk_vr_metal_release_object(created);
+        delete swapchain;
+        return XR_ERROR_OUT_OF_MEMORY;
+    }
+    *output = swapchain;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskDestroySwapchain(XrSwapchain swapchain) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    for (uint8_t state : swapchain->imageStates)
+        if (state != 0) return XR_ERROR_CALL_ORDER_INVALID;
+    {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        gSwapchains.erase(swapchain);
+    }
+    for (void *image : swapchain->images) husk_vr_metal_release_object(image);
+    delete swapchain;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskEnumerateSwapchainImages(
+    XrSwapchain swapchain, uint32_t capacity, uint32_t *count,
+    XrSwapchainImageBaseHeader *images) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (count == nullptr || (capacity != 0 && images == nullptr))
+        return XR_ERROR_VALIDATION_FAILURE;
+    *count = static_cast<uint32_t>(swapchain->images.size());
+    if (capacity == 0) return XR_SUCCESS;
+    if (capacity < *count) return XR_ERROR_SIZE_INSUFFICIENT;
+    for (uint32_t i = 0; i < *count; ++i) {
+        auto *metalImage = reinterpret_cast<XrSwapchainImageMetalKHR *>(&images[i]);
+        if (metalImage->type != XR_TYPE_SWAPCHAIN_IMAGE_METAL_KHR || metalImage->next != nullptr)
+            return XR_ERROR_VALIDATION_FAILURE;
+        metalImage->texture = swapchain->images[i];
+    }
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskAcquireSwapchainImage(
+    XrSwapchain swapchain, const XrSwapchainImageAcquireInfo *info, uint32_t *index) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || index == nullptr ||
+        info->type != XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO || info->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    const uint32_t imageCount = static_cast<uint32_t>(swapchain->imageStates.size());
+    for (uint32_t offset = 0; offset < imageCount; ++offset) {
+        const uint32_t candidate = (swapchain->nextImage + offset) % imageCount;
+        if (swapchain->imageStates[candidate] == 0) {
+            swapchain->imageStates[candidate] = 1;
+            swapchain->acquiredImageQueue.push_back(candidate);
+            swapchain->nextImage = (candidate + 1) % imageCount;
+            *index = candidate;
+            return XR_SUCCESS;
+        }
+    }
+    return XR_ERROR_CALL_ORDER_INVALID;
+}
+
+XrResult XRAPI_CALL huskWaitSwapchainImage(
+    XrSwapchain swapchain, const XrSwapchainImageWaitInfo *info) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || info->type != XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO ||
+        info->next != nullptr || (info->timeout < 0 && info->timeout != XR_INFINITE_DURATION))
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (swapchain->acquiredImageQueue.empty()) return XR_ERROR_CALL_ORDER_INVALID;
+    const uint32_t index = swapchain->acquiredImageQueue.front();
+    const int32_t waited = husk_vr_metal_wait_queue_idle(
+        swapchain->session->metalQueue, info->timeout);
+    if (waited == 0) return XR_TIMEOUT_EXPIRED;
+    if (waited < 0) return XR_ERROR_RUNTIME_FAILURE;
+    swapchain->acquiredImageQueue.pop_front();
+    if (swapchain->imageStates[index] != 1) return XR_ERROR_CALL_ORDER_INVALID;
+    swapchain->imageStates[index] = 2;
+    swapchain->waitedImageQueue.push_back(index);
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskReleaseSwapchainImage(
+    XrSwapchain swapchain, const XrSwapchainImageReleaseInfo *info) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || info->type != XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO ||
+        info->next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    if (swapchain->waitedImageQueue.empty()) return XR_ERROR_CALL_ORDER_INVALID;
+    const uint32_t index = swapchain->waitedImageQueue.front();
+    swapchain->waitedImageQueue.pop_front();
+    if (swapchain->imageStates[index] != 2) return XR_ERROR_CALL_ORDER_INVALID;
+    swapchain->imageStates[index] = 0;
+    swapchain->lastReleasedImage = index;
+    swapchain->hasReleasedImage = true;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskGetMetalGraphicsRequirementsKHR(
+    XrInstance instance, XrSystemId systemId,
+    XrGraphicsRequirementsMetalKHR *requirements) {
+    if (!isKnownInstance(instance)) return XR_ERROR_HANDLE_INVALID;
+    if (!instance->metalExtensionEnabled) return XR_ERROR_EXTENSION_NOT_PRESENT;
+    if (requirements == nullptr || requirements->type != XR_TYPE_GRAPHICS_REQUIREMENTS_METAL_KHR ||
+        requirements->next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor) || systemId != descriptor.systemId)
+        return XR_ERROR_SYSTEM_INVALID;
+    void *device = husk_vr_metal_default_device();
+    if (!device) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    requirements->metalDevice = device;
+    instance->metalRequirementsQueried = true;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskEnumerateSwapchainFormats(
+    XrSession session, uint32_t capacity, uint32_t *count, int64_t *formats) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (count == nullptr || (capacity != 0 && formats == nullptr))
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (!session->metalQueue) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    return husk_vr_metal_enumerate_formats(session->metalQueue, capacity, count, formats)
+        ? XR_SUCCESS : XR_ERROR_GRAPHICS_DEVICE_INVALID;
+}
+
+XrResult XRAPI_CALL huskCreateSwapchain(
+    XrSession session, const XrSwapchainCreateInfo *info, XrSwapchain *output) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || output == nullptr || info->type != XR_TYPE_SWAPCHAIN_CREATE_INFO ||
+        info->next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    *output = XR_NULL_HANDLE;
+    if (!session->metalQueue) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    constexpr XrSwapchainUsageFlags supportedUsage =
+        XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_UNORDERED_ACCESS_BIT |
+        XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT |
+        XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    if (info->createFlags != 0 || (info->usageFlags & XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT) == 0 ||
+        (info->usageFlags & ~supportedUsage) != 0 ||
+        info->width == 0 || info->height == 0 || info->sampleCount != 1 ||
+        info->faceCount != 1 || info->arraySize == 0 || info->arraySize > 2 ||
+        info->mipCount != 1) return XR_ERROR_FEATURE_UNSUPPORTED;
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor) ||
+        info->width > descriptor.maxSwapchainImageWidth ||
+        info->height > descriptor.maxSwapchainImageHeight)
+        return XR_ERROR_SWAPCHAIN_RECT_INVALID;
+    uint32_t formatCount = 0;
+    if (!husk_vr_metal_enumerate_formats(session->metalQueue, 0, &formatCount, nullptr))
+        return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    int64_t supportedFormats[4]{};
+    if (formatCount > 4 ||
+        !husk_vr_metal_enumerate_formats(session->metalQueue, 4, &formatCount, supportedFormats))
+        return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    bool supported = false;
+    for (uint32_t i = 0; i < formatCount; ++i)
+        supported = supported || supportedFormats[i] == info->format;
+    if (!supported) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+    void *device = husk_vr_metal_device_from_queue(session->metalQueue);
+    if (!device) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    XrSwapchain swapchain = new (std::nothrow) XrSwapchain_T{};
+    if (!swapchain) return XR_ERROR_OUT_OF_MEMORY;
+    swapchain->session = session;
+    swapchain->width = info->width;
+    swapchain->height = info->height;
+    swapchain->arraySize = info->arraySize;
+    swapchain->format = info->format;
+    try {
+        constexpr uint32_t kImageCount = 3;
+        swapchain->images.reserve(kImageCount);
+        swapchain->imageStates.assign(kImageCount, 0);
+        const uint64_t textureUsage = info->usageFlags | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        for (uint32_t i = 0; i < kImageCount; ++i) {
+            void *texture = husk_vr_metal_create_texture(device, info->width, info->height,
+                info->arraySize, info->mipCount, info->format, textureUsage);
+            if (!texture) {
+                for (void *created : swapchain->images) husk_vr_metal_release_object(created);
+                delete swapchain;
+                return XR_ERROR_RUNTIME_FAILURE;
+            }
+            swapchain->images.push_back(texture);
+        }
+        {
+            std::lock_guard<std::mutex> lock(gSessionMutex);
+            gSwapchains.insert(swapchain);
+        }
+    } catch (...) {
+        for (void *created : swapchain->images) husk_vr_metal_release_object(created);
+        delete swapchain;
+        return XR_ERROR_OUT_OF_MEMORY;
+    }
+    *output = swapchain;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskDestroySwapchain(XrSwapchain swapchain) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    for (uint8_t state : swapchain->imageStates)
+        if (state != 0) return XR_ERROR_CALL_ORDER_INVALID;
+    const int32_t queueIdle = husk_vr_metal_wait_queue_idle(
+        swapchain->session->metalQueue, XR_INFINITE_DURATION);
+    if (queueIdle <= 0) return XR_ERROR_RUNTIME_FAILURE;
+    {
+        std::lock_guard<std::mutex> lock(gSessionMutex);
+        gSwapchains.erase(swapchain);
+    }
+    for (void *image : swapchain->images) husk_vr_metal_release_object(image);
+    delete swapchain;
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskEnumerateSwapchainImages(
+    XrSwapchain swapchain, uint32_t capacity, uint32_t *count,
+    XrSwapchainImageBaseHeader *images) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (count == nullptr || (capacity != 0 && images == nullptr))
+        return XR_ERROR_VALIDATION_FAILURE;
+    *count = static_cast<uint32_t>(swapchain->images.size());
+    if (capacity == 0) return XR_SUCCESS;
+    if (capacity < *count) return XR_ERROR_SIZE_INSUFFICIENT;
+    for (uint32_t i = 0; i < *count; ++i) {
+        auto *metalImage = reinterpret_cast<XrSwapchainImageMetalKHR *>(&images[i]);
+        if (metalImage->type != XR_TYPE_SWAPCHAIN_IMAGE_METAL_KHR || metalImage->next != nullptr)
+            return XR_ERROR_VALIDATION_FAILURE;
+        metalImage->texture = swapchain->images[i];
+    }
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskAcquireSwapchainImage(
+    XrSwapchain swapchain, const XrSwapchainImageAcquireInfo *info, uint32_t *index) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || index == nullptr ||
+        info->type != XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO || info->next != nullptr)
+        return XR_ERROR_VALIDATION_FAILURE;
+    const uint32_t imageCount = static_cast<uint32_t>(swapchain->imageStates.size());
+    for (uint32_t offset = 0; offset < imageCount; ++offset) {
+        const uint32_t candidate = (swapchain->nextImage + offset) % imageCount;
+        if (swapchain->imageStates[candidate] == 0) {
+            swapchain->imageStates[candidate] = 1;
+            swapchain->acquiredImageQueue.push_back(candidate);
+            swapchain->nextImage = (candidate + 1) % imageCount;
+            *index = candidate;
+            return XR_SUCCESS;
+        }
+    }
+    return XR_ERROR_CALL_ORDER_INVALID;
+}
+
+XrResult XRAPI_CALL huskWaitSwapchainImage(
+    XrSwapchain swapchain, const XrSwapchainImageWaitInfo *info) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || info->type != XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO ||
+        info->next != nullptr || (info->timeout < 0 && info->timeout != XR_INFINITE_DURATION))
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (swapchain->acquiredImageQueue.empty()) return XR_ERROR_CALL_ORDER_INVALID;
+    const uint32_t index = swapchain->acquiredImageQueue.front();
+    const int32_t waited = husk_vr_metal_wait_queue_idle(
+        swapchain->session->metalQueue, info->timeout);
+    if (waited == 0) return XR_TIMEOUT_EXPIRED;
+    if (waited < 0) return XR_ERROR_RUNTIME_FAILURE;
+    swapchain->acquiredImageQueue.pop_front();
+    if (swapchain->imageStates[index] != 1) return XR_ERROR_CALL_ORDER_INVALID;
+    swapchain->imageStates[index] = 2;
+    swapchain->waitedImageQueue.push_back(index);
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskReleaseSwapchainImage(
+    XrSwapchain swapchain, const XrSwapchainImageReleaseInfo *info) {
+    if (!isKnownSwapchain(swapchain)) return XR_ERROR_HANDLE_INVALID;
+    if (info == nullptr || info->type != XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO ||
+        info->next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    if (swapchain->waitedImageQueue.empty()) return XR_ERROR_CALL_ORDER_INVALID;
+    const uint32_t index = swapchain->waitedImageQueue.front();
+    swapchain->waitedImageQueue.pop_front();
+    if (swapchain->imageStates[index] != 2) return XR_ERROR_CALL_ORDER_INVALID;
+    swapchain->imageStates[index] = 0;
+    swapchain->lastReleasedImage = index;
+    swapchain->hasReleasedImage = true;
+    return XR_SUCCESS;
 }
 
 XrResult XRAPI_CALL huskPollEvent(
@@ -708,6 +1178,18 @@ XrResult XRAPI_CALL huskGetInstanceProcAddr(
     HUSK_MAP_INSTANCE("xrBeginFrame", huskBeginFrame)
     HUSK_MAP_INSTANCE("xrEndFrame", huskEndFrame)
     HUSK_MAP_INSTANCE("xrPollEvent", huskPollEvent)
+    HUSK_MAP_INSTANCE("xrEnumerateSwapchainFormats", huskEnumerateSwapchainFormats)
+    HUSK_MAP_INSTANCE("xrCreateSwapchain", huskCreateSwapchain)
+    HUSK_MAP_INSTANCE("xrDestroySwapchain", huskDestroySwapchain)
+    HUSK_MAP_INSTANCE("xrEnumerateSwapchainImages", huskEnumerateSwapchainImages)
+    HUSK_MAP_INSTANCE("xrAcquireSwapchainImage", huskAcquireSwapchainImage)
+    HUSK_MAP_INSTANCE("xrWaitSwapchainImage", huskWaitSwapchainImage)
+    HUSK_MAP_INSTANCE("xrReleaseSwapchainImage", huskReleaseSwapchainImage)
+    if (hasInstance && instance->metalExtensionEnabled &&
+        std::strcmp(name, "xrGetMetalGraphicsRequirementsKHR") == 0) {
+        *function = reinterpret_cast<PFN_xrVoidFunction>(&huskGetMetalGraphicsRequirementsKHR);
+        return XR_SUCCESS;
+    }
 
 #undef HUSK_MAP_GLOBAL
 #undef HUSK_MAP_INSTANCE

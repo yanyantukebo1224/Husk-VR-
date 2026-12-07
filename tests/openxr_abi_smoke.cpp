@@ -1,4 +1,7 @@
+#define XR_USE_GRAPHICS_API_METAL 1
 #include "HuskVROpenXRABI.hpp"
+#include "OpenXR/openxr_platform.h"
+#include "HuskVRMetalBridge.h"
 #include "HuskVRARKitProvider.h"
 #include "HuskVRSystemProvider.hpp"
 #include "HuskVRTrackingSnapshot.hpp"
@@ -7,6 +10,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+
+extern "C" void *husk_vr_metal_test_queue(void);
 
 static_assert(offsetof(HuskVRARKitPose, orientation_xyzw) == 0,
               "ARKit pose orientation ABI offset changed");
@@ -78,7 +83,12 @@ int main() {
         reinterpret_cast<PFN_xrEnumerateInstanceExtensionProperties>(rawFunction);
     uint32_t extensionCount = 99;
     assert(enumerateExtensions(nullptr, 0, &extensionCount, nullptr) == XR_SUCCESS);
-    assert(extensionCount == 0);
+    assert(extensionCount == 1);
+    XrExtensionProperties extensionProperties{};
+    extensionProperties.type = XR_TYPE_EXTENSION_PROPERTIES;
+    assert(enumerateExtensions(nullptr, 1, &extensionCount, &extensionProperties) == XR_SUCCESS);
+    assert(extensionCount == 1);
+    assert(std::strcmp(extensionProperties.extensionName, XR_KHR_METAL_ENABLE_EXTENSION_NAME) == 0);
 
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(
@@ -88,9 +98,19 @@ int main() {
     XrInstanceCreateInfo createInfo{};
     createInfo.type = XR_TYPE_INSTANCE_CREATE_INFO;
     createInfo.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+    const char *enabledExtensions[] = {XR_KHR_METAL_ENABLE_EXTENSION_NAME};
+    createInfo.enabledExtensionCount = 1;
+    createInfo.enabledExtensionNames = enabledExtensions;
     XrInstance instance = XR_NULL_HANDLE;
     assert(createInstance(&createInfo, &instance) == XR_SUCCESS);
     assert(instance != XR_NULL_HANDLE);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrGetMetalGraphicsRequirementsKHR", &rawFunction) == XR_SUCCESS);
+    auto getMetalRequirements = reinterpret_cast<PFN_xrGetMetalGraphicsRequirementsKHR>(rawFunction);
+    XrGraphicsRequirementsMetalKHR metalRequirements{};
+    metalRequirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_METAL_KHR;
+    assert(getMetalRequirements(instance, 7, &metalRequirements) == XR_ERROR_SYSTEM_INVALID);
 
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrGetSystem", &rawFunction) == XR_SUCCESS);
@@ -137,6 +157,10 @@ int main() {
 
     assert(getSystem(instance, &systemInfo, &systemId) == XR_SUCCESS);
     assert(systemId == descriptor.systemId);
+    metalRequirements = {};
+    metalRequirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_METAL_KHR;
+    assert(getMetalRequirements(instance, systemId, &metalRequirements) == XR_SUCCESS);
+    assert(metalRequirements.metalDevice != nullptr);
 
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrGetSystemProperties", &rawFunction) == XR_SUCCESS);
@@ -198,9 +222,77 @@ int main() {
     XrSessionCreateInfo sessionCreateInfo{};
     sessionCreateInfo.type = XR_TYPE_SESSION_CREATE_INFO;
     sessionCreateInfo.systemId = systemId;
+    XrGraphicsBindingMetalKHR metalBinding{};
+    metalBinding.type = XR_TYPE_GRAPHICS_BINDING_METAL_KHR;
+    metalBinding.commandQueue = husk_vr_metal_test_queue();
+    sessionCreateInfo.next = &metalBinding;
     XrSession session = XR_NULL_HANDLE;
     assert(createSession(instance, &sessionCreateInfo, &session) == XR_SUCCESS);
     assert(session != XR_NULL_HANDLE);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEnumerateSwapchainFormats", &rawFunction) == XR_SUCCESS);
+    auto enumerateSwapchainFormats = reinterpret_cast<PFN_xrEnumerateSwapchainFormats>(rawFunction);
+    uint32_t formatCount = 0;
+    assert(enumerateSwapchainFormats(session, 0, &formatCount, nullptr) == XR_SUCCESS);
+    assert(formatCount == 2);
+    int64_t swapchainFormats[2]{};
+    assert(enumerateSwapchainFormats(session, 2, &formatCount, swapchainFormats) == XR_SUCCESS);
+    assert(swapchainFormats[0] == 80);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrCreateSwapchain", &rawFunction) == XR_SUCCESS);
+    auto createSwapchain = reinterpret_cast<PFN_xrCreateSwapchain>(rawFunction);
+    XrSwapchainCreateInfo swapchainInfo{};
+    swapchainInfo.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
+    swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    swapchainInfo.format = swapchainFormats[0];
+    swapchainInfo.sampleCount = 1;
+    swapchainInfo.width = 1200;
+    swapchainInfo.height = 1200;
+    swapchainInfo.faceCount = 1;
+    swapchainInfo.arraySize = 2;
+    swapchainInfo.mipCount = 1;
+    XrSwapchain swapchain = XR_NULL_HANDLE;
+    assert(createSwapchain(session, &swapchainInfo, &swapchain) == XR_SUCCESS);
+    assert(swapchain != XR_NULL_HANDLE);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrEnumerateSwapchainImages", &rawFunction) == XR_SUCCESS);
+    auto enumerateSwapchainImages = reinterpret_cast<PFN_xrEnumerateSwapchainImages>(rawFunction);
+    uint32_t swapchainImageCount = 0;
+    assert(enumerateSwapchainImages(swapchain, 0, &swapchainImageCount, nullptr) == XR_SUCCESS);
+    assert(swapchainImageCount == 3);
+    XrSwapchainImageMetalKHR metalImages[3]{};
+    for (auto &image : metalImages) image.type = XR_TYPE_SWAPCHAIN_IMAGE_METAL_KHR;
+    assert(enumerateSwapchainImages(swapchain, 3, &swapchainImageCount,
+        reinterpret_cast<XrSwapchainImageBaseHeader *>(metalImages)) == XR_SUCCESS);
+    assert(metalImages[0].texture != nullptr);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrAcquireSwapchainImage", &rawFunction) == XR_SUCCESS);
+    auto acquireSwapchainImage = reinterpret_cast<PFN_xrAcquireSwapchainImage>(rawFunction);
+    XrSwapchainImageAcquireInfo acquireInfo{};
+    acquireInfo.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO;
+    uint32_t acquiredIndex = 99;
+    assert(acquireSwapchainImage(swapchain, &acquireInfo, &acquiredIndex) == XR_SUCCESS);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrWaitSwapchainImage", &rawFunction) == XR_SUCCESS);
+    auto waitSwapchainImage = reinterpret_cast<PFN_xrWaitSwapchainImage>(rawFunction);
+    XrSwapchainImageWaitInfo swapchainWaitInfo{};
+    swapchainWaitInfo.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO;
+    swapchainWaitInfo.timeout = XR_INFINITE_DURATION;
+    assert(waitSwapchainImage(swapchain, &swapchainWaitInfo) == XR_SUCCESS);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrReleaseSwapchainImage", &rawFunction) == XR_SUCCESS);
+    auto releaseSwapchainImage = reinterpret_cast<PFN_xrReleaseSwapchainImage>(rawFunction);
+    XrSwapchainImageReleaseInfo releaseInfo{};
+    releaseInfo.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO;
+    assert(releaseSwapchainImage(swapchain, &releaseInfo) == XR_SUCCESS);
+    int displayLayerToken = 0;
+    husk_vr_metal_attach_layer(&displayLayerToken);
 
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrPollEvent", &rawFunction) == XR_SUCCESS);
@@ -231,7 +323,7 @@ int main() {
     assert(waitFrame(session, &waitInfo, &frameState) == XR_SUCCESS);
     assert(frameState.predictedDisplayTime > 0);
     assert(frameState.predictedDisplayPeriod > 0);
-    assert(frameState.shouldRender == XR_FALSE);
+    assert(frameState.shouldRender == XR_TRUE);
 
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrBeginFrame", &rawFunction) == XR_SUCCESS);
@@ -332,8 +424,32 @@ int main() {
     assert(std::fabs(locatedViews[0].pose.position.x + 0.032f) < 1.0e-4f);
     assert(std::fabs(locatedViews[1].pose.position.x - 0.032f) < 1.0e-4f);
 
+    XrCompositionLayerProjectionView projectionViews[2]{};
+    for (auto &view : projectionViews) view.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+    projectionViews[0].subImage.swapchain = swapchain;
+    projectionViews[0].subImage.imageRect.extent = {1200, 1200};
+    projectionViews[0].subImage.imageArrayIndex = 0;
+    projectionViews[1].subImage.swapchain = swapchain;
+    projectionViews[1].subImage.imageRect.extent = {1200, 1200};
+    projectionViews[1].subImage.imageArrayIndex = 1;
+    XrCompositionLayerProjection projection{};
+    projection.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+    projection.space = localOrigin;
+    projection.viewCount = 2;
+    projection.views = projectionViews;
+    const XrCompositionLayerBaseHeader *projectionHeader =
+        reinterpret_cast<const XrCompositionLayerBaseHeader *>(&projection);
+    frameEndInfo.layerCount = 1;
+    frameEndInfo.layers = &projectionHeader;
     assert(endFrame(session, &frameEndInfo) == XR_SUCCESS);
+    frameEndInfo.layerCount = 0;
+    frameEndInfo.layers = nullptr;
     assert(endFrame(session, &frameEndInfo) == XR_ERROR_CALL_ORDER_INVALID);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrDestroySwapchain", &rawFunction) == XR_SUCCESS);
+    auto destroySwapchain = reinterpret_cast<PFN_xrDestroySwapchain>(rawFunction);
+    assert(destroySwapchain(swapchain) == XR_SUCCESS);
 
     referenceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
     XrSpace unsupportedSpace = XR_NULL_HANDLE;
@@ -395,6 +511,7 @@ int main() {
     assert(destroySpace(localOrigin) == XR_SUCCESS);
     assert(destroySpace(localOrigin) == XR_ERROR_HANDLE_INVALID);
     assert(destroySession(session) == XR_SUCCESS);
+    husk_vr_metal_detach_layer(&displayLayerToken);
     assert(destroySession(session) == XR_ERROR_HANDLE_INVALID);
 
     systemInfo.formFactor = static_cast<XrFormFactor>(0);

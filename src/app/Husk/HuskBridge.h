@@ -108,6 +108,7 @@ void husk_balloon_set_bytes(int64_t target_bytes);
 
 /* iOS-native VR host provider (ARKit tracking). */
 #include "HuskVR/HuskVRARKitProvider.h"
+#include "HuskVR/HuskVRMetalBridge.h"
 
 /* --- The experimental translation layer --- */
 /* Compiled into the app itself, not into the QEMU library: see

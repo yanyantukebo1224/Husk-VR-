@@ -120,6 +120,10 @@ targets:
           # ARKit world tracking for the optional VR host provider.
           - "-framework"
           - "ARKit"
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "QuartzCore"
           # On-device pairing for Built-in StikJIT, built by scripts/build_rppairing_ios.sh.
           - "-lhusk_rppairing"
     dependencies:

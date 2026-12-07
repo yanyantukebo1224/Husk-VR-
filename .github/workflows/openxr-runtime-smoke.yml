@@ -28,7 +28,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile ARKit host provider for iOS arm64
+      - name: Compile ARKit and Metal host providers for iOS arm64
         shell: bash
         run: |
           set -euo pipefail
@@ -41,3 +41,11 @@ jobs:
             -Isrc/app/Husk/HuskVR \
             -c src/app/Husk/HuskVR/HuskVRARKitProvider.mm \
             -o "$RUNNER_TEMP/HuskVRARKitProvider.o"
+          xcrun --sdk iphoneos clang++ \
+            -std=c++17 -fobjc-arc -fblocks -fmodules \
+            -Wall -Wextra -Werror \
+            -arch arm64 -miphoneos-version-min=15.5 \
+            -isysroot "$SDK" \
+            -Isrc/app/Husk/HuskVR \
+            -c src/app/Husk/HuskVR/HuskVRMetalBridge.mm \
+            -o "$RUNNER_TEMP/HuskVRMetalBridge.o"
