@@ -872,11 +872,11 @@ XrResult XRAPI_CALL huskEnumerateSwapchainImages(
     *count = static_cast<uint32_t>(swapchain->images.size());
     if (capacity == 0) return XR_SUCCESS;
     if (capacity < *count) return XR_ERROR_SIZE_INSUFFICIENT;
+    auto *metalImages = reinterpret_cast<XrSwapchainImageMetalKHR *>(images);
     for (uint32_t i = 0; i < *count; ++i) {
-        auto *metalImage = reinterpret_cast<XrSwapchainImageMetalKHR *>(&images[i]);
-        if (metalImage->type != XR_TYPE_SWAPCHAIN_IMAGE_METAL_KHR || metalImage->next != nullptr)
-            return XR_ERROR_VALIDATION_FAILURE;
-        metalImage->texture = swapchain->images[i];
+        if (metalImages[i].type != XR_TYPE_SWAPCHAIN_IMAGE_METAL_KHR ||
+            metalImages[i].next != nullptr) return XR_ERROR_VALIDATION_FAILURE;
+        metalImages[i].texture = swapchain->images[i];
     }
     return XR_SUCCESS;
 }

@@ -268,6 +268,10 @@ int main() {
     assert(enumerateSwapchainImages(swapchain, 3, &swapchainImageCount,
         reinterpret_cast<XrSwapchainImageBaseHeader *>(metalImages)) == XR_SUCCESS);
     assert(metalImages[0].texture != nullptr);
+    assert(metalImages[1].texture != nullptr);
+    assert(metalImages[2].texture != nullptr);
+    assert(metalImages[0].texture != metalImages[1].texture);
+    assert(metalImages[1].texture != metalImages[2].texture);
 
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrAcquireSwapchainImage", &rawFunction) == XR_SUCCESS);
@@ -276,6 +280,7 @@ int main() {
     acquireInfo.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO;
     uint32_t acquiredIndex = 99;
     assert(acquireSwapchainImage(swapchain, &acquireInfo, &acquiredIndex) == XR_SUCCESS);
+    assert(acquiredIndex < swapchainImageCount);
 
     rawFunction = nullptr;
     assert(request.getInstanceProcAddr(instance, "xrWaitSwapchainImage", &rawFunction) == XR_SUCCESS);
