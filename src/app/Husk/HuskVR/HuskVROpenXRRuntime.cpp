@@ -2,6 +2,7 @@
 #include "HuskVROpenXRABI.hpp"
 #include "HuskVRSystemProvider.hpp"
 #include "HuskVRSessionFrameLoop.hpp"
+#include "HuskVRTrackingSnapshot.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -275,6 +276,77 @@ XrResult XRAPI_CALL huskEnumerateViewConfigurationViews(
             descriptor.recommendedSampleCount;
         views[i].maxSwapchainSampleCount = descriptor.maxSampleCount;
     }
+    return XR_SUCCESS;
+}
+
+XrResult XRAPI_CALL huskLocateViews(
+    XrSession session, const XrViewLocateInfo* locateInfo,
+    XrViewState* viewState, uint32_t capacity, uint32_t* count,
+    XrView* views) {
+    if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (locateInfo == nullptr || viewState == nullptr || count == nullptr ||
+        locateInfo->type != XR_TYPE_VIEW_LOCATE_INFO ||
+        locateInfo->next != nullptr ||
+        viewState->type != XR_TYPE_VIEW_STATE || viewState->next != nullptr ||
+        (capacity != 0 && views == nullptr)) return XR_ERROR_VALIDATION_FAILURE;
+    if (locateInfo->viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+        return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    if (locateInfo->displayTime <= 0) return XR_ERROR_TIME_INVALID;
+    if (!isKnownSpace(locateInfo->space) || locateInfo->space->session != session)
+        return XR_ERROR_HANDLE_INVALID;
+    *count = 2;
+    viewState->viewStateFlags = 0;
+    if (capacity == 0) return XR_SUCCESS;
+    if (capacity < 2) return XR_ERROR_SIZE_INSUFFICIENT;
+    for (uint32_t i = 0; i < 2; ++i) {
+        if (views[i].type != XR_TYPE_VIEW || views[i].next != nullptr)
+            return XR_ERROR_VALIDATION_FAILURE;
+    }
+
+    husk::vr::openxr::SystemDescriptor descriptor{};
+    if (!husk::vr::openxr::copySystemDescriptor(descriptor))
+        return XR_ERROR_FORM_FACTOR_UNAVAILABLE;
+    husk::vr::HuskVRPose trackingPose{};
+    if (!husk::vr::openxr::copyTrackingSnapshotAt(locateInfo->displayTime, trackingPose))
+        return XR_ERROR_TIME_INVALID;
+
+    husk::vr::HuskVRView stereoViews[2]{};
+    if (!husk::vr::openxr::buildCalibratedStereoViews(
+            trackingPose, descriptor.headsetCalibration, stereoViews))
+        return XR_ERROR_POSE_INVALID;
+
+    XrPosef worldFromHead{};
+    worldFromHead.orientation = {
+        stereoViews[0].pose_orientation[0], stereoViews[0].pose_orientation[1],
+        stereoViews[0].pose_orientation[2], stereoViews[0].pose_orientation[3]};
+    worldFromHead.position = {
+        (stereoViews[0].pose_position[0] + stereoViews[1].pose_position[0]) * 0.5f,
+        (stereoViews[0].pose_position[1] + stereoViews[1].pose_position[1]) * 0.5f,
+        (stereoViews[0].pose_position[2] + stereoViews[1].pose_position[2]) * 0.5f};
+
+    XrPosef worldFromBase = locateInfo->space->poseInReferenceSpace;
+    if (locateInfo->space->type == XR_REFERENCE_SPACE_TYPE_VIEW)
+        worldFromBase = composePose(worldFromHead, worldFromBase);
+    else if (locateInfo->space->type != XR_REFERENCE_SPACE_TYPE_LOCAL)
+        return XR_ERROR_REFERENCE_SPACE_UNSUPPORTED;
+
+    const XrPosef baseFromWorld = inversePose(worldFromBase);
+    for (uint32_t i = 0; i < 2; ++i) {
+        const XrPosef worldFromEye{
+            {stereoViews[i].pose_orientation[0], stereoViews[i].pose_orientation[1],
+             stereoViews[i].pose_orientation[2], stereoViews[i].pose_orientation[3]},
+            {stereoViews[i].pose_position[0], stereoViews[i].pose_position[1],
+             stereoViews[i].pose_position[2]}};
+        const XrPosef eyeInBase = composePose(baseFromWorld, worldFromEye);
+        views[i].pose = eyeInBase;
+        views[i].fov = {stereoViews[i].fov_left, stereoViews[i].fov_right,
+                        stereoViews[i].fov_up, stereoViews[i].fov_down};
+    }
+    viewState->viewStateFlags =
+        XR_VIEW_STATE_ORIENTATION_VALID_BIT |
+        XR_VIEW_STATE_POSITION_VALID_BIT |
+        XR_VIEW_STATE_ORIENTATION_TRACKED_BIT |
+        XR_VIEW_STATE_POSITION_TRACKED_BIT;
     return XR_SUCCESS;
 }
 
@@ -613,6 +685,7 @@ XrResult XRAPI_CALL huskGetInstanceProcAddr(
     HUSK_MAP_INSTANCE("xrGetViewConfigurationProperties", huskGetViewConfigurationProperties)
     HUSK_MAP_INSTANCE("xrEnumerateViewConfigurationViews", huskEnumerateViewConfigurationViews)
     HUSK_MAP_INSTANCE("xrEnumerateEnvironmentBlendModes", huskEnumerateEnvironmentBlendModes)
+    HUSK_MAP_INSTANCE("xrLocateViews", huskLocateViews)
     HUSK_MAP_INSTANCE("xrGetInstanceProperties", huskGetInstanceProperties)
     HUSK_MAP_INSTANCE("xrEnumerateReferenceSpaces", huskEnumerateReferenceSpaces)
     HUSK_MAP_INSTANCE("xrCreateReferenceSpace", huskCreateReferenceSpace)
