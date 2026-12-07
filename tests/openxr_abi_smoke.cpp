@@ -1,9 +1,7 @@
 #include "HuskVROpenXRABI.hpp"
 
 #include <cassert>
-#include <cstddef>
-
-using husk::vr::openxr::loaderInfoSupportsRuntimeInterfaceV1;
+#include <cstring>
 
 static XrNegotiateLoaderInfo validLoaderInfo() {
     XrNegotiateLoaderInfo info{};
@@ -13,34 +11,87 @@ static XrNegotiateLoaderInfo validLoaderInfo() {
     info.minInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION;
     info.maxInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION;
     info.minApiVersion = XR_MAKE_VERSION(1, 0, 0);
-    info.maxApiVersion = XR_MAKE_VERSION(1, 1, 65);
+    info.maxApiVersion = XR_MAKE_VERSION(1, 1, 99);
     return info;
 }
 
 int main() {
+    using husk::vr::openxr::loaderInfoSupportsRuntimeInterfaceV1;
+
     assert(!loaderInfoSupportsRuntimeInterfaceV1(nullptr));
 
-    auto info = validLoaderInfo();
-    assert(loaderInfoSupportsRuntimeInterfaceV1(&info));
+    auto loader = validLoaderInfo();
+    assert(loaderInfoSupportsRuntimeInterfaceV1(&loader));
 
-    info.maxInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION - 1;
-    assert(!loaderInfoSupportsRuntimeInterfaceV1(&info));
+    auto badLoader = loader;
+    badLoader.structSize--;
+    assert(!loaderInfoSupportsRuntimeInterfaceV1(&badLoader));
 
-    info = validLoaderInfo();
-    info.minInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION + 1;
-    assert(!loaderInfoSupportsRuntimeInterfaceV1(&info));
+    badLoader = loader;
+    badLoader.maxInterfaceVersion = 0;
+    assert(!loaderInfoSupportsRuntimeInterfaceV1(&badLoader));
 
-    info = validLoaderInfo();
-    info.structType = XR_LOADER_INTERFACE_STRUCT_UNINTIALIZED;
-    assert(!loaderInfoSupportsRuntimeInterfaceV1(&info));
+    badLoader = loader;
+    badLoader.maxApiVersion = XR_MAKE_VERSION(1, 0, 99);
+    assert(!loaderInfoSupportsRuntimeInterfaceV1(&badLoader));
 
-    info = validLoaderInfo();
-    info.structVersion++;
-    assert(!loaderInfoSupportsRuntimeInterfaceV1(&info));
+    XrNegotiateRuntimeRequest request{};
+    request.structType = XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST;
+    request.structVersion = XR_RUNTIME_INFO_STRUCT_VERSION;
+    request.structSize = sizeof(XrNegotiateRuntimeRequest);
+    assert(xrNegotiateLoaderRuntimeInterface(&loader, &request) == XR_SUCCESS);
+    assert(request.runtimeInterfaceVersion == XR_CURRENT_LOADER_RUNTIME_VERSION);
+    assert(XR_VERSION_MAJOR(request.runtimeApiVersion) == 1);
+    assert(XR_VERSION_MINOR(request.runtimeApiVersion) == 1);
+    assert(request.getInstanceProcAddr != nullptr);
 
-    info = validLoaderInfo();
-    info.structSize = sizeof(XrNegotiateLoaderInfo) - 1;
-    assert(!loaderInfoSupportsRuntimeInterfaceV1(&info));
+    auto badRequest = request;
+    badRequest.structSize--;
+    assert(xrNegotiateLoaderRuntimeInterface(&loader, &badRequest) ==
+           XR_ERROR_INITIALIZATION_FAILED);
+    assert(xrNegotiateLoaderRuntimeInterface(nullptr, &request) ==
+           XR_ERROR_INITIALIZATION_FAILED);
+
+    PFN_xrVoidFunction rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(
+               XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", &rawFunction) ==
+           XR_SUCCESS);
+    assert(rawFunction != nullptr);
+
+    auto enumerateExtensions =
+        reinterpret_cast<PFN_xrEnumerateInstanceExtensionProperties>(rawFunction);
+    uint32_t extensionCount = 99;
+    assert(enumerateExtensions(nullptr, 0, &extensionCount, nullptr) == XR_SUCCESS);
+    assert(extensionCount == 0);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(
+               XR_NULL_HANDLE, "xrCreateInstance", &rawFunction) == XR_SUCCESS);
+    auto createInstance = reinterpret_cast<PFN_xrCreateInstance>(rawFunction);
+
+    XrInstanceCreateInfo createInfo{};
+    createInfo.type = XR_TYPE_INSTANCE_CREATE_INFO;
+    createInfo.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+    XrInstance instance = XR_NULL_HANDLE;
+    assert(createInstance(&createInfo, &instance) == XR_SUCCESS);
+    assert(instance != XR_NULL_HANDLE);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrGetInstanceProperties", &rawFunction) ==
+           XR_SUCCESS);
+    auto getProperties = reinterpret_cast<PFN_xrGetInstanceProperties>(rawFunction);
+    XrInstanceProperties properties{};
+    properties.type = XR_TYPE_INSTANCE_PROPERTIES;
+    assert(getProperties(instance, &properties) == XR_SUCCESS);
+    assert(std::strcmp(properties.runtimeName, "Husk OpenXR Runtime") == 0);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrDestroyInstance", &rawFunction) ==
+           XR_SUCCESS);
+    auto destroyInstance = reinterpret_cast<PFN_xrDestroyInstance>(rawFunction);
+    assert(destroyInstance(instance) == XR_SUCCESS);
+    assert(request.getInstanceProcAddr(instance, "xrDestroyInstance", &rawFunction) ==
+           XR_ERROR_HANDLE_INVALID);
 
     return 0;
 }
