@@ -122,7 +122,11 @@ XrResult XRAPI_CALL huskGetSystem(
         return XR_ERROR_VALIDATION_FAILURE;
     }
     *systemId = XR_NULL_SYSTEM_ID;
-    // This runtime has no physical HMD/system provider connected yet.
+    if (getInfo->formFactor != XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY) {
+        return XR_ERROR_FORM_FACTOR_UNSUPPORTED;
+    }
+    // The HMD form factor is part of this runtime's intended contract, but no
+    // verified physical display/tracking provider is connected yet.
     return XR_ERROR_FORM_FACTOR_UNAVAILABLE;
 }
 
@@ -171,6 +175,7 @@ XrResult XRAPI_CALL huskGetInstanceProcAddr(
     HUSK_MAP_GLOBAL("xrEnumerateApiLayerProperties", huskEnumerateApiLayerProperties)
     HUSK_MAP_GLOBAL("xrEnumerateInstanceExtensionProperties", huskEnumerateInstanceExtensionProperties)
     HUSK_MAP_GLOBAL("xrCreateInstance", huskCreateInstance)
+    HUSK_MAP_INSTANCE("xrGetInstanceProcAddr", huskGetInstanceProcAddr)
     HUSK_MAP_INSTANCE("xrDestroyInstance", huskDestroyInstance)
     HUSK_MAP_INSTANCE("xrGetSystem", huskGetSystem)
     HUSK_MAP_INSTANCE("xrGetInstanceProperties", huskGetInstanceProperties)
