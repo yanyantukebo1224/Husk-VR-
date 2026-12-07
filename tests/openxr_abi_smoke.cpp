@@ -1,6 +1,7 @@
 #include "HuskVROpenXRABI.hpp"
 #include "HuskVRARKitProvider.h"
 #include "HuskVRSystemProvider.hpp"
+#include "HuskVRTrackingSnapshot.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -119,6 +120,16 @@ int main() {
     descriptor.positionTracking = true;
     descriptor.stereoPresentation = true;
     descriptor.calibrationVerified = true;
+    descriptor.headsetCalibration.cameraFromHeadPosition[2] = 0.10f;
+    descriptor.headsetCalibration.ipdMeters = 0.064f;
+    descriptor.headsetCalibration.fovLeft = -0.75f;
+    descriptor.headsetCalibration.fovRight = 0.75f;
+    descriptor.headsetCalibration.fovUp = 0.70f;
+    descriptor.headsetCalibration.fovDown = -0.70f;
+    descriptor.headsetCalibration.eyeWidth = 1200;
+    descriptor.headsetCalibration.eyeHeight = 1200;
+    descriptor.headsetCalibration.cameraToHeadTransformVerified = true;
+    descriptor.headsetCalibration.opticalCalibrationVerified = true;
     auto invalidDescriptor = descriptor;
     invalidDescriptor.positionTracking = false;
     assert(!husk::vr::openxr::publishVerifiedSystemDescriptor(invalidDescriptor));
@@ -264,6 +275,48 @@ int main() {
     referenceCreateInfo.poseInReferenceSpace.position.x = 1.0f;
     XrSpace offsetLocal = XR_NULL_HANDLE;
     assert(createReferenceSpace(session, &referenceCreateInfo, &offsetLocal) == XR_SUCCESS);
+
+    rawFunction = nullptr;
+    assert(request.getInstanceProcAddr(instance, "xrLocateViews", &rawFunction) == XR_SUCCESS);
+    auto locateViews = reinterpret_cast<PFN_xrLocateViews>(rawFunction);
+    XrViewLocateInfo locateInfo{};
+    locateInfo.type = XR_TYPE_VIEW_LOCATE_INFO;
+    locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    locateInfo.displayTime = frameState.predictedDisplayTime;
+    locateInfo.space = localOrigin;
+    XrViewState locatedState{};
+    locatedState.type = XR_TYPE_VIEW_STATE;
+    XrView locatedViews[2]{};
+    locatedViews[0].type = XR_TYPE_VIEW;
+    locatedViews[1].type = XR_TYPE_VIEW;
+    uint32_t locatedCount = 0;
+    assert(locateViews(session, &locateInfo, &locatedState, 2, &locatedCount,
+                       locatedViews) == XR_ERROR_TIME_INVALID);
+    HuskVRPose testTrackingPose{};
+    testTrackingPose.orientation[3] = 1.0f;
+    testTrackingPose.position[0] = 1.0f;
+    testTrackingPose.position[1] = 2.0f;
+    testTrackingPose.position[2] = 3.0f;
+    testTrackingPose.timestamp_ns = static_cast<uint64_t>(frameState.predictedDisplayTime);
+    testTrackingPose.orientation_valid = 1;
+    testTrackingPose.position_valid = 1;
+    assert(husk::vr::openxr::publishTrackingSnapshot(
+        testTrackingPose, frameState.predictedDisplayTime));
+    assert(locateViews(session, &locateInfo, &locatedState, 1, &locatedCount,
+                       locatedViews) == XR_ERROR_SIZE_INSUFFICIENT);
+    assert(locatedCount == 2);
+    assert(locateViews(session, &locateInfo, &locatedState, 2, &locatedCount,
+                       locatedViews) == XR_SUCCESS);
+    assert(locatedCount == 2);
+    assert((locatedState.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) != 0);
+    assert((locatedState.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT) != 0);
+    assert(std::fabs(locatedViews[0].pose.position.x - 0.968f) < 1.0e-4f);
+    assert(std::fabs(locatedViews[1].pose.position.x - 1.032f) < 1.0e-4f);
+    assert(std::fabs(locatedViews[1].pose.position.x -
+                     locatedViews[0].pose.position.x - 0.064f) < 1.0e-4f);
+    assert(std::fabs(locatedViews[0].pose.position.z - 3.10f) < 1.0e-4f);
+    assert(std::fabs(locatedViews[0].fov.angleLeft + 0.75f) < 1.0e-5f);
+
     referenceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
     XrSpace unsupportedSpace = XR_NULL_HANDLE;
     assert(createReferenceSpace(session, &referenceCreateInfo, &unsupportedSpace) ==
