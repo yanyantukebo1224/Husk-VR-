@@ -21,6 +21,8 @@ jobs:
         run: sh scripts/test_session_frame_loop.sh
       - name: Run headset calibration and stereo view tests
         run: sh scripts/test_headset_calibration.sh
+      - name: Run ARKit tracking adapter tests
+        run: sh scripts/test_tracking_adapter.sh
 
   ios-host-compile:
     runs-on: macos-latest
