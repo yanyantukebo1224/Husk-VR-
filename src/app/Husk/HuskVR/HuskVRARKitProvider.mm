@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #import <ARKit/ARKit.h>
 #import <Foundation/Foundation.h>
+#import <simd/simd.h>
 
 #include "HuskVRARKitProvider.h"
 
@@ -157,7 +158,7 @@ extern "C" HuskVRARKitResult husk_vr_arkit_get_pose(
         std::lock_guard<std::mutex> lock(gProviderMutex);
         provider = gProvider;
     }
-    if (provider == nil || !provider.isRunning) {
+    if (provider == nil) {
         return HUSK_VR_ARKIT_ERROR_NOT_RUNNING;
     }
     return [provider copyLatestPose:out_pose];
