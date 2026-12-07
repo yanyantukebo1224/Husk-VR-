@@ -19,6 +19,8 @@ jobs:
         run: sh scripts/test_openxr_abi.sh
       - name: Run Session lifecycle and frame-loop tests
         run: sh scripts/test_session_frame_loop.sh
+      - name: Run headset calibration and stereo view tests
+        run: sh scripts/test_headset_calibration.sh
 
   ios-host-compile:
     runs-on: macos-latest
