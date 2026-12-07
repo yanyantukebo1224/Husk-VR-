@@ -56,7 +56,8 @@ Metal is the native iOS graphics API. Vulkan is not a native iOS API. If an Andr
 
 - `HuskVRTypes.h`: stable C ABI types shared by Swift/Objective-C++ and C++.
 - `HuskVRRuntime.hpp/.cpp`: platform-neutral lifecycle state model and capability reporting. This is not yet an OpenXR runtime implementation.
-- `HuskVRARKitProvider.h/.mm`: optional iOS host adapter exposing ARKit world-tracking pose through a platform-neutral C ABI. It is not started automatically and does not yet publish an OpenXR system.
+- `HuskVRARKitProvider.h/.mm`: optional iOS host adapter exposing ARKit world-tracking pose through a platform-neutral C ABI. It is not started automatically.
+- `HuskVRSystemProvider.hpp/.cpp`: validated headset descriptor boundary and OpenXR system/view-query dispatch. A production system remains unavailable until a calibrated stereo display and tracking descriptor is explicitly published.
 - `HuskVRHost.h`: host callbacks for monotonic time, tracking snapshots, and graphics integration; no UIKit/ARKit types cross the C ABI.
 - `HuskVR/README.md`: integration and test gates.
 
@@ -66,7 +67,7 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 
 1. **Complete:** pin Khronos OpenXR-SDK and SDK-Source revisions, vendor the generated headers, and retain the upstream license notice (see [08-openxr-upstream.md](08-openxr-upstream.md)).
 2. **Complete (host smoke-tested):** implement loader/runtime negotiation using the pinned runtime interface version and ABI. The arm64 ABI layout checks, loader-info compatibility helper, exported negotiation entry point, and initial command dispatch are present. The GitHub Actions host smoke test passes.
-3. Implement a verified physical system provider, then the minimum core object lifecycle: instance, system properties, session, spaces, swapchains, frame loop, views, and actions. Do not create a synthetic production HMD merely to make session creation appear to work.
+3. **System provider foundation added:** OpenXR system lookup, system properties, primary stereo view configuration, per-eye view limits, and opaque blend-mode enumeration now consume a validated provider descriptor. Host tests publish a synthetic descriptor only inside the test process. Production still returns `XR_ERROR_FORM_FACTOR_UNAVAILABLE` until a real headset calibration/display provider publishes verified data. Next implement Session lifecycle and frame loop.
 4. Add deterministic conformance tests for invalid handles, invalid state transitions, extension enumeration, and frame ordering.
 5. **Tracking provider source added (device validation pending):** add the ARKit world-tracking adapter behind a C ABI, then validate camera permission, pose continuity, coordinate convention, tracking-loss behavior, and latency on the target iPhone in the headset mount.
 6. Implement headset calibration (camera-to-eye-center transform, IPD, lens distortion, per-eye FOV/projection) and a Metal stereo compositor; expose an HMD System only after the complete presentation/tracking path is validated.
@@ -79,6 +80,7 @@ The first native milestone is deliberately narrow: compile the host/runtime boun
 |---|---|
 | A. Native boundary | Xcode build for arm64 iOS simulator/device; no regression to standard Husk launch |
 | B. Runtime negotiation | Real OpenXR test app loads the runtime and creates/destroys an instance |
+| B2. System discovery | Physical viewer calibration publishes a verified descriptor; app queries system and stereo views |
 | C. Session | Session state transitions and frame loop pass tests |
 | D. Stereo | Both eye swapchains render and present on the physical target setup |
 | E. 6DoF | Physical-device pose trace has stable position and orientation with documented coordinate spaces |
