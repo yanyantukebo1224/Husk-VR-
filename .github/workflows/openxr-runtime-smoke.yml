@@ -17,6 +17,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: Run OpenXR ABI and instance tests
         run: sh scripts/test_openxr_abi.sh
+      - name: Run Session lifecycle and frame-loop tests
+        run: sh scripts/test_session_frame_loop.sh
 
   ios-host-compile:
     runs-on: macos-latest
