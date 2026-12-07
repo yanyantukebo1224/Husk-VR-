@@ -284,6 +284,9 @@ XrResult XRAPI_CALL huskLocateViews(
     XrViewState* viewState, uint32_t capacity, uint32_t* count,
     XrView* views) {
     if (!isKnownSession(session)) return XR_ERROR_HANDLE_INVALID;
+    if (session->state != XR_SESSION_STATE_SYNCHRONIZED ||
+        session->frameLoop.framePhase() == husk::vr::openxr::FramePhase::Idle)
+        return XR_ERROR_SESSION_NOT_RUNNING;
     if (locateInfo == nullptr || viewState == nullptr || count == nullptr ||
         locateInfo->type != XR_TYPE_VIEW_LOCATE_INFO ||
         locateInfo->next != nullptr ||
