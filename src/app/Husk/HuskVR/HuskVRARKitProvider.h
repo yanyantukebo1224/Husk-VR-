@@ -30,6 +30,7 @@ typedef enum HuskVRARKitTrackingState {
 typedef struct HuskVRARKitPose {
     float orientation_xyzw[4];
     float position_xyz[3];
+    /* Mapped into the host steady_clock nanosecond domain. */
     uint64_t timestamp_ns;
     uint32_t tracking_state;
     uint32_t orientation_valid;
