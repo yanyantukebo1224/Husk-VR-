@@ -17,6 +17,7 @@ struct ContentView: View {
     /// Asking before full Android starts: it is the experimental part of Husk
     @State private var confirmAndroid = false
     @State private var showLogs = false
+    @State private var showVRLab = false
     /// True while the guest's own screen is being shown instead of the library.
     /// Starts false: the tab UI is the home screen, and the guest -- including
     /// first boot's Android wizard, which runs underneath it -- is shown on
@@ -128,6 +129,18 @@ struct ContentView: View {
             }
 
         }
+        .overlay(alignment: .topTrailing) {
+            if !showGuestScreen && !booting {
+                Button { showVRLab = true } label: {
+                    Label("VR Lab", systemImage: "viewfinder")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .padding(.top, 8).padding(.trailing, 14)
+                .accessibilityLabel("Open VR test lab")
+            }
+        }
         .tint(theme.accentColor)
         // The user's appearance: the system's, unless they pinned one. Set on the
         // window rather than with .preferredColorScheme — see Theme.apply.
@@ -144,6 +157,7 @@ struct ContentView: View {
                 }
             }
         }
+        .sheet(isPresented: $showVRLab) { HuskVRHostView() }
         .sheet(isPresented: $showLogs) { LogView() }
         // A game that ended Husk last time: say so, with its report.
         .sheet(item: Binding(get: { showOnboarding ? nil : crash.pending }, set: { crash.pending = $0 }),

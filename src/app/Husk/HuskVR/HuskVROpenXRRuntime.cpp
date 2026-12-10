@@ -4,6 +4,7 @@
 #include "HuskVRSessionFrameLoop.hpp"
 #include "HuskVRTrackingSnapshot.hpp"
 #include "HuskVRMetalBridge.h"
+#include "HuskVRARKitRuntimeBridge.h"
 #define XR_USE_GRAPHICS_API_METAL 1
 #include "OpenXR/openxr_platform.h"
 
@@ -673,6 +674,8 @@ XrResult XRAPI_CALL huskWaitFrame(
         return XR_ERROR_VALIDATION_FAILURE;
     if (session->state != XR_SESSION_STATE_SYNCHRONIZED)
         return XR_ERROR_SESSION_NOT_RUNNING;
+    /* Pull the latest ARKit sample into the OpenXR time domain before view location. */
+    (void)husk_vr_arkit_publish_runtime_snapshot();
     husk::vr::openxr::FrameTiming timing{};
     if (!session->frameLoop.waitFrame(monotonicNowNs(), timing))
         return XR_ERROR_CALL_ORDER_INVALID;

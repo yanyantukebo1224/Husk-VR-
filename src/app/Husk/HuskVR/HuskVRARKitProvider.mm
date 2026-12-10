@@ -82,7 +82,7 @@
 - (void)session:(ARSession *)session didUpdateFrame:(ARFrame *)frame {
     (void)session;
     const simd_float4x4 transform = frame.camera.transform;
-    const simd_quatf orientation(transform);
+    const simd_quatf orientation = simd_quaternion(simd_float3x3(transform));
     const simd_float3 position = simd_make_float3(
         transform.columns[3].x,
         transform.columns[3].y,

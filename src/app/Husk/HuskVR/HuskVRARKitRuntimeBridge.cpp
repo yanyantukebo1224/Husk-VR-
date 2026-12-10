@@ -14,3 +14,7 @@ extern "C" int32_t husk_vr_arkit_publish_runtime_snapshot(void) {
     const XrTime sampleTime = static_cast<XrTime>(pose.timestamp_ns);
     return husk::vr::openxr::publishTrackingSnapshot(pose, sampleTime) ? 1 : 0;
 }
+
+extern "C" void husk_vr_arkit_clear_runtime_snapshot(void) {
+    husk::vr::openxr::clearTrackingSnapshot();
+}
