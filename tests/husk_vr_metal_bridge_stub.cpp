@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "HuskVRMetalBridge.h"
+#include "HuskVRARKitProvider.h"
 #include <cstdint>
 #include <new>
 
@@ -66,3 +67,9 @@ extern "C" int32_t husk_vr_metal_present_stereo(
         rightY + rightHeight <= static_cast<int32_t>(r->height);
 }
 extern "C" void *husk_vr_metal_test_queue(void) { return &queueToken; }
+
+/* The host smoke test has no camera; report the provider as not running. */
+extern "C" HuskVRARKitResult husk_vr_arkit_get_pose(HuskVRARKitPose *outPose) {
+    return outPose ? HUSK_VR_ARKIT_ERROR_NOT_RUNNING
+                   : HUSK_VR_ARKIT_ERROR_INVALID_ARGUMENT;
+}

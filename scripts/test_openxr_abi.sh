@@ -11,6 +11,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   -I"$ROOT/src/app/Husk/HuskVR" \
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRABI.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRRuntime.cpp" \
+  "$ROOT/src/app/Husk/HuskVR/HuskVRARKitRuntimeBridge.cpp" \
   "$ROOT/tests/husk_vr_metal_bridge_stub.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRSystemProvider.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRHeadsetCalibration.cpp" \
@@ -25,10 +26,5 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   -I"$ROOT/src/app/Husk/HuskVR" \
   -c "$ROOT/src/app/Husk/HuskVR/HuskVRTrackingAdapter.cpp" \
   -o "$TMP/tracking_adapter.o"
-
-"$CXX" -std=c++17 -Wall -Wextra -Werror -pthread \
-  -I"$ROOT/src/app/Husk/HuskVR" \
-  -c "$ROOT/src/app/Husk/HuskVR/HuskVRARKitRuntimeBridge.cpp" \
-  -o "$TMP/arkit_runtime_bridge.o"
 
 echo "OpenXR Metal binding, swapchain, stereo compositor routing, reference-space, stereo-view, and tracking bridge smoke tests passed."
