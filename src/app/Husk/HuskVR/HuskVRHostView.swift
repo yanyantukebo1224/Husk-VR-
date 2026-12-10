@@ -16,6 +16,13 @@ struct HuskVRHostView: View {
             HuskVRMetalCompositorDisplay()
                 .ignoresSafeArea()
 
+            // Simple full-screen 50/50 split: left eye on the left, right eye on the right.
+            Rectangle()
+                .fill(.white.opacity(0.28))
+                .frame(width: 1)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+
             VStack(spacing: 12) {
                 HStack {
                     Button("Close") {
