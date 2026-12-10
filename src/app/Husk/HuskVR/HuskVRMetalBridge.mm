@@ -18,7 +18,7 @@ MTLPixelFormat gPipelineFormat = MTLPixelFormatInvalid;
 
 bool preparePipeline(id<MTLDevice> device, MTLPixelFormat format) {
     if (gPipeline && gPipelineDevice == device && gPipelineFormat == format) return true;
-    NSString *source = @"
+    NSString *source = [NSString stringWithUTF8String:R"METAL(
 #include <metal_stdlib>
 using namespace metal;
 struct VOut { float4 position [[position]]; float2 uv; };
@@ -34,7 +34,7 @@ fragment float4 vr_fragment(VOut in [[stage_in]],
     constant Params &params [[buffer(0)]]) {
     float2 uv = mix(params.rect.xy, params.rect.zw, in.uv);
     return float4(image.sample(smp, uv, params.slice).rgb, 1.0);
-}";
+)METAL"];
     NSError *error = nil;
     id<MTLLibrary> library = [device newLibraryWithSource:source options:nil error:&error];
     if (!library) return false;
