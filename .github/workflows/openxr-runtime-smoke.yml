@@ -49,3 +49,19 @@ jobs:
             -Isrc/app/Husk/HuskVR \
             -c src/app/Husk/HuskVR/HuskVRMetalBridge.mm \
             -o "$RUNNER_TEMP/HuskVRMetalBridge.o"
+
+          xcrun --sdk iphoneos clang++ \
+            -std=c++17 -Wall -Wextra -Werror \
+            -arch arm64 -miphoneos-version-min=15.5 \
+            -isysroot "$SDK" \
+            -Isrc/app/Husk/HuskVR \
+            -c src/app/Husk/HuskVR/HuskVRARKitRuntimeBridge.cpp \
+            -o "$RUNNER_TEMP/HuskVRARKitRuntimeBridge.o"
+
+          xcrun --sdk iphoneos clang++ \
+            -std=c++17 -Wall -Wextra -Werror \
+            -arch arm64 -miphoneos-version-min=15.5 \
+            -isysroot "$SDK" \
+            -Isrc/app/Husk/HuskVR \
+            -c src/app/Husk/HuskVR/HuskVROpenXRRuntime.cpp \
+            -o "$RUNNER_TEMP/HuskVROpenXRRuntime.o"
