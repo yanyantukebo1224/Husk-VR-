@@ -12,6 +12,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRABI.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVROpenXRRuntime.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRARKitRuntimeBridge.cpp" \
+  "$ROOT/src/app/Husk/HuskVR/HuskVRTrackingAdapter.cpp" \
   "$ROOT/tests/husk_vr_metal_bridge_stub.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRSystemProvider.cpp" \
   "$ROOT/src/app/Husk/HuskVR/HuskVRHeadsetCalibration.cpp" \
