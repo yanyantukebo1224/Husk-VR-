@@ -34,6 +34,7 @@ fragment float4 vr_fragment(VOut in [[stage_in]],
     constant Params &params [[buffer(0)]]) {
     float2 uv = mix(params.rect.xy, params.rect.zw, in.uv);
     return float4(image.sample(smp, uv, params.slice).rgb, 1.0);
+}
 )METAL"];
     NSError *error = nil;
     id<MTLLibrary> library = [device newLibraryWithSource:source options:nil error:&error];
